@@ -109,11 +109,7 @@ def normalize_eda_enrollment_type_values(df: pd.DataFrame) -> pd.DataFrame:
 
 def _normalize_eda_year_label(series: pd.Series) -> pd.Series:
     """Normalize academic-year labels like ``2020 - 21`` → ``2020-21``."""
-    return (
-        series.astype("string")
-        .str.strip()
-        .str.replace(r"\s*-\s*", "-", regex=True)
-    )
+    return series.astype("string").str.strip().str.replace(r"\s*-\s*", "-", regex=True)
 
 
 def _normalize_eda_term_label(series: pd.Series) -> pd.Series:
@@ -152,7 +148,9 @@ def _prepare_eda_course_frame(df_course: pd.DataFrame) -> pd.DataFrame | None:
         )
         return None
     if "academic_year" not in course.columns:
-        LOGGER.debug("EDA year-1 derivation skipped: course frame missing academic_year")
+        LOGGER.debug(
+            "EDA year-1 derivation skipped: course frame missing academic_year"
+        )
         return None
     course = course.assign(
         _eda_year=_normalize_eda_year_label(course["academic_year"]),
