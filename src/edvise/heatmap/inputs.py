@@ -5,11 +5,15 @@ from __future__ import annotations
 import importlib.util
 import io
 import logging
-import tomllib
 import typing as t
 from pathlib import Path
 
 import pandas as pd
+
+try:
+    import tomllib  # type: ignore
+except ModuleNotFoundError:  # Python < 3.11
+    import tomli as tomllib  # noqa: F401
 
 if t.TYPE_CHECKING:
     from databricks.sdk import WorkspaceClient
@@ -83,8 +87,7 @@ def training_config_directory_volume_path(
             "the training config directory"
         )
     return (
-        f"/Volumes/{catalog_name}/{inst_slug}_silver/silver_volume/"
-        f"{run_id}/training/"
+        f"/Volumes/{catalog_name}/{inst_slug}_silver/silver_volume/{run_id}/training/"
     )
 
 

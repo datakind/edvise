@@ -37,10 +37,7 @@ def test_training_config_directory_volume_path():
 
 
 def test_read_inference_output_csv_downloads_and_parses():
-    csv_bytes = (
-        b"Support Score,Indicator_1_Name\n"
-        b'="0.90",="dual enrollment"\n'
-    )
+    csv_bytes = b'Support Score,Indicator_1_Name\n="0.90",="dual enrollment"\n'
     workspace = mock.Mock()
     workspace.files.download.return_value = SimpleNamespace(
         contents=io.BytesIO(csv_bytes)

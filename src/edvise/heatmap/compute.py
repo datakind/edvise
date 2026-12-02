@@ -135,9 +135,7 @@ def _explode_rank_rows(df: pd.DataFrame) -> pd.DataFrame:
             {
                 "rank": rank,
                 "indicator": df[name_col],
-                "feature_value": (
-                    df[value_col] if value_col in df.columns else pd.NA
-                ),
+                "feature_value": (df[value_col] if value_col in df.columns else pd.NA),
                 "importance": (
                     pd.to_numeric(df[importance_col], errors="coerce")
                     if importance_col in df.columns
