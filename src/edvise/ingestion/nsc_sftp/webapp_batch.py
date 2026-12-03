@@ -223,15 +223,6 @@ def stuck_school_message(pair: InstitutionPair, exc: BaseException) -> str:
     return f"{name} (pdp_id={pair.pdp_id}, stamp={pair.stamp}): {reason}"
 
 
-def format_stuck_schools(messages: Sequence[str]) -> str:
-    """Warning body listing schools that did not finish registration."""
-    lines = [message.strip() for message in messages if message and message.strip()]
-    if not lines:
-        return ""
-    body = "\n".join(f"- {line}" for line in lines)
-    return f"Stuck schools not copied to bronze ({len(lines)}):\n{body}"
-
-
 REGISTRATION_ONLY_FINGERPRINT = "registration_only"
 _TMP_FINGERPRINT_PREFIX = re.compile(r"^[0-9a-f]{64}__(.+)$", re.IGNORECASE)
 

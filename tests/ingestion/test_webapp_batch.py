@@ -16,7 +16,6 @@ from edvise.ingestion.nsc_sftp.webapp_batch import (
     bucket_from_signed_url,
     external_bucket_name,
     fingerprints_ready_to_close,
-    format_stuck_schools,
     pair_plan_rows,
     plan_registration,
     register_pair,
@@ -65,28 +64,6 @@ def test_stuck_school_message_names_school_on_gcs_403() -> None:
     assert message.startswith("Clovis Community College (pdp_id=474300, stamp=")
     assert "storage.objects.get" in message
     assert "https://" not in message
-
-
-def test_format_stuck_schools_lists_each_school() -> None:
-    text = format_stuck_schools(
-        [
-            stuck_school_message(_pair(), RuntimeError("403 storage.objects.get")),
-            stuck_school_message(
-                _pair(
-                    pdp_id="226800", institution_name="Grand Valley State University"
-                ),
-                RuntimeError("bucket missing"),
-            ),
-        ]
-    )
-    assert text.startswith("Stuck schools not copied to bronze (2):")
-    assert "Clovis Community College" in text
-    assert "Grand Valley State University" in text
-    assert "bucket missing" in text
-
-
-def test_format_stuck_schools_empty() -> None:
-    assert format_stuck_schools(["", "  "]) == ""
 
 
 def test_plan_registration_uploads_and_creates_when_nothing_exists() -> None:

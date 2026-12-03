@@ -10,6 +10,7 @@ TODO: Need to set up retention policy for tmp directory & remove files after X d
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sys
@@ -59,7 +60,6 @@ from edvise.ingestion.nsc_sftp.webapp_batch import (  # noqa: E402
     InstitutionPair,
     build_registration_only_pair,
     fingerprints_ready_to_close,
-    format_stuck_schools,
     pair_plan_rows,
     register_pair,
     select_tmp_registration_pair,
@@ -344,9 +344,7 @@ def _run_staged_registrations() -> None:
         try:
             result = _register_one(pair, bronze_dir_cache)
         except Exception as exc:
-            message = stuck_school_message(pair, exc)
-            failed.append(message)
-            logger.warning("Stuck: %s", message)
+            failed.append(stuck_school_message(pair, exc))
             logger.exception("register_pair failed for pdp_id=%s", pair.pdp_id)
             continue
         line = _registered_line(pair, result)
@@ -384,12 +382,15 @@ def _run_staged_registrations() -> None:
         )
 
     log_section(logger, "Registered", written)
-    log_section(logger, "Failed", failed)
+    log_section(
+        logger,
+        "Failed",
+        failed,
+        level=logging.WARNING if failed else logging.INFO,
+    )
     summary = f"REGISTERED={len(written)};FAILED={len(failed)};UNPAIRED={len(problems)}"
-    stuck = format_stuck_schools(failed)
-    if stuck:
-        logger.warning(stuck)
-        raise RuntimeError(f"{summary}\n{stuck}")
+    if failed:
+        raise RuntimeError(summary + "\n" + "\n".join(failed))
     runtime.notebook_exit(dbutils, summary)
 
 
