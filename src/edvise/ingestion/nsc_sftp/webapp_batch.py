@@ -207,6 +207,31 @@ class InstitutionPair:
     course_split_path: str
 
 
+def stuck_school_message(pair: InstitutionPair, exc: BaseException) -> str:
+    """One line naming a school whose files did not land in bronze."""
+    text = str(exc)
+    if "storage.objects.get" in text or "403" in text:
+        reason = (
+            "GCS read denied (storage.objects.get). "
+            "Grant roles/storage.objectViewer on this institution's bucket."
+        )
+    else:
+        reason = " ".join(text.split())
+        if len(reason) > 240:
+            reason = reason[:237] + "..."
+    name = pair.institution_name.strip() or f"pdp_id={pair.pdp_id}"
+    return f"{name} (pdp_id={pair.pdp_id}, stamp={pair.stamp}): {reason}"
+
+
+def format_stuck_schools(messages: Sequence[str]) -> str:
+    """Warning body listing schools that did not finish registration."""
+    lines = [message.strip() for message in messages if message and message.strip()]
+    if not lines:
+        return ""
+    body = "\n".join(f"- {line}" for line in lines)
+    return f"Stuck schools not copied to bronze ({len(lines)}):\n{body}"
+
+
 REGISTRATION_ONLY_FINGERPRINT = "registration_only"
 _TMP_FINGERPRINT_PREFIX = re.compile(r"^[0-9a-f]{64}__(.+)$", re.IGNORECASE)
 
