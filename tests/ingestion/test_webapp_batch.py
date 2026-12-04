@@ -19,6 +19,7 @@ from edvise.ingestion.nsc_sftp.webapp_batch import (
     pair_plan_rows,
     plan_registration,
     register_pair,
+    stuck_school_message,
     remove_staged_fingerprint,
     select_tmp_registration_pair,
     shared_pdp_ids,
@@ -33,6 +34,36 @@ STAMP = "20250618030630"
 
 def _file(name: str, *, valid: bool = True, sst_generated: bool = False) -> dict:
     return {"name": name, "valid": valid, "sst_generated": sst_generated}
+
+
+def _pair(**overrides: str) -> InstitutionPair:
+    values = {
+        "inst_id": "abc",
+        "pdp_id": "474300",
+        "institution_name": "Clovis Community College",
+        "stamp": STAMP,
+        "cohort_file_name": COHORT,
+        "course_file_name": COURSE,
+        "cohort_fingerprint": "fp-cohort",
+        "course_fingerprint": "fp-course",
+        "cohort_split_path": "/tmp/cohort.csv",
+        "course_split_path": "/tmp/course.csv",
+    }
+    values.update(overrides)
+    return InstitutionPair(**values)
+
+
+def test_stuck_school_message_names_school_on_gcs_403() -> None:
+    message = stuck_school_message(
+        _pair(),
+        RuntimeError(
+            "403 GET https://storage.googleapis.com/bucket "
+            "Permission storage.objects.get denied"
+        ),
+    )
+    assert message.startswith("Clovis Community College (pdp_id=474300, stamp=")
+    assert "storage.objects.get" in message
+    assert "https://" not in message
 
 
 def test_plan_registration_uploads_and_creates_when_nothing_exists() -> None:
