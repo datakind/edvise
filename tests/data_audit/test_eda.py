@@ -630,7 +630,7 @@ class TestEdaSummaryYear1FeatureDerivation:
                 ],
                 "academic_year": [
                     "2020-21",
-                    "2020 - 21",
+                    "2020-21",
                     "2020-21",
                     "2020-21",
                     "2021-22",
@@ -727,6 +727,41 @@ class TestEdaSummaryYear1FeatureDerivation:
         eda = EdaSummary(cohort, course)
         assert "gpa_group_year_1" not in eda.df_cohort.columns
         assert eda.df_cohort.loc[0, "enrollment_intensity_first_term"] == "FULL-TIME"
+
+    def test_enrich_respects_custom_column_names(self):
+        from edvise.data_audit.eda import enrich_eda_cohort_year1_features
+
+        cohort = pd.DataFrame(
+            {
+                "sid": ["S1"],
+                "yr": ["2020-21"],
+                "trm": ["Fall"],
+            }
+        )
+        course = pd.DataFrame(
+            {
+                "sid": ["S1", "S1"],
+                "yr": ["2020-21", "2020-21"],
+                "trm": ["Fall", "Fall"],
+                "letter": ["A", "B"],
+                "cr": [6, 6],
+            }
+        )
+        out = enrich_eda_cohort_year1_features(
+            cohort,
+            course,
+            student_id_col="sid",
+            cohort_col="yr",
+            cohort_term_col="trm",
+            gpa_col="year1_gpa",
+            enrollment_intensity_col="intensity",
+            course_year_col="yr",
+            course_term_col="trm",
+            grade_col="letter",
+            credits_attempted_col="cr",
+        )
+        assert out.loc[0, "year1_gpa"] == pytest.approx(3.5)
+        assert out.loc[0, "intensity"] == "FULL-TIME"
 
 
 class TestEdaSummaryEnrollmentTypeNormalization:

@@ -8,9 +8,17 @@ import scipy.stats as ss
 from functools import cached_property, wraps
 from edvise import utils as edvise_utils
 from edvise.configs.es import DEFAULT_ES_STUDENT_GROUP_COLS
-from edvise.data_audit.default_grade_map import DEFAULT_ES_LETTER_GPA_MAP
-from edvise.data_audit.schemas._edvise_shared import enrollment_series_to_pdp
+from edvise.data_audit.raw_course_grade_map import (
+    apply_raw_course_grade_map,
+    resolve_es_grade_map,
+)
+from edvise.data_audit.schemas._edvise_shared import (
+    enrollment_series_to_pdp,
+    term_series_to_pdp,
+)
 from edvise.feature_generation.constants import DEFAULT_MIN_NUM_CREDITS_FULL_TIME
+from edvise.feature_generation.course import course_grade_numeric
+from edvise.feature_generation.student_term import student_term_enrollment_intensity
 from edvise.shared.utils import as_percent, validate_optional_column
 
 LOGGER = logging.getLogger(__name__)
@@ -84,9 +92,13 @@ def normalize_eda_cohort_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df.rename(columns=rename_map)
 
 
-def normalize_eda_enrollment_type_values(df: pd.DataFrame) -> pd.DataFrame:
+def normalize_eda_enrollment_type_values(
+    df: pd.DataFrame,
+    *,
+    enrollment_type_col: str = "enrollment_type",
+) -> pd.DataFrame:
     """
-    Map ES / free-text ``enrollment_type`` labels to PDP categories.
+    Map ES / free-text enrollment-type labels to PDP categories.
 
     Uses :func:`enrollment_series_to_pdp` so values like ``Transfer`` and
     ``First-time freshman`` become ``TRANSFER-IN`` / ``FIRST-TIME``. Already-canonical
@@ -95,68 +107,69 @@ def normalize_eda_enrollment_type_values(df: pd.DataFrame) -> pd.DataFrame:
     Applied once in ``EdaSummary`` so transfer counts, GPA-by-type, and
     type×intensity charts share one vocabulary.
     """
-    if "enrollment_type" not in df.columns:
+    if enrollment_type_col not in df.columns:
         return df
-    mapped = enrollment_series_to_pdp(df["enrollment_type"])
+    mapped = enrollment_series_to_pdp(df[enrollment_type_col])
     out = df.copy()
-    out["enrollment_type"] = mapped
+    out[enrollment_type_col] = mapped
     LOGGER.debug(
-        "EDA enrollment_type normalized to PDP categories: %s",
+        "EDA %s normalized to PDP categories: %s",
+        enrollment_type_col,
         mapped.value_counts(dropna=False).to_dict(),
     )
     return out
 
 
-def _normalize_eda_year_label(series: pd.Series) -> pd.Series:
-    """Normalize academic-year labels like ``2020 - 21`` → ``2020-21``."""
-    return series.astype("string").str.strip().str.replace(r"\s*-\s*", "-", regex=True)
-
-
-def _normalize_eda_term_label(series: pd.Series) -> pd.Series:
-    return series.astype("string").str.strip().str.upper()
-
-
-def _course_credits_attempted_col(df_course: pd.DataFrame) -> str | None:
+def _course_credits_attempted_col(
+    df_course: pd.DataFrame,
+    *,
+    credits_attempted_col: str | None = None,
+) -> str | None:
+    if credits_attempted_col is not None:
+        return (
+            credits_attempted_col
+            if credits_attempted_col in df_course.columns
+            else None
+        )
     for col in _COURSE_CREDITS_ATTEMPTED_COLS:
         if col in df_course.columns:
             return col
     return None
 
 
-def _grade_to_gpa_points(grade: pd.Series) -> pd.Series:
-    """
-    Map course grades to 4.0-scale points.
-
-    Prefer the platform letter→GPA map; otherwise coerce numeric strings.
-    Pass/fail and other non-GPA status codes become null (excluded from GPA).
-    """
-    tokens = grade.astype("string").str.strip().str.upper()
-    from_letter = pd.to_numeric(tokens.map(DEFAULT_ES_LETTER_GPA_MAP), errors="coerce")
-    from_numeric = pd.to_numeric(tokens, errors="coerce")
-    return from_letter.fillna(from_numeric)
-
-
-def _prepare_eda_course_frame(df_course: pd.DataFrame) -> pd.DataFrame | None:
-    """Return a course frame with ``student_id`` plus year/term columns when possible."""
+def _prepare_eda_course_frame(
+    df_course: pd.DataFrame,
+    *,
+    student_id_col: str = "student_id",
+    course_year_col: str = "academic_year",
+    course_term_col: str = "academic_term",
+) -> pd.DataFrame | None:
+    """Return a course frame with id/year/term join keys when possible."""
     course = df_course.copy()
     for es_name, pdp_name in _ES_TO_PDP_EDA_COURSE_ID_ALIASES.items():
-        if pdp_name not in course.columns and es_name in course.columns:
+        if (
+            pdp_name == student_id_col
+            and pdp_name not in course.columns
+            and es_name in course.columns
+        ):
             course = course.rename(columns={es_name: pdp_name})
-    if "student_id" not in course.columns:
+    if student_id_col not in course.columns:
         LOGGER.debug(
-            "EDA year-1 derivation skipped: course frame missing student_id/learner_id"
+            "EDA year-1 derivation skipped: course frame missing %s/learner_id",
+            student_id_col,
         )
         return None
-    if "academic_year" not in course.columns:
+    if course_year_col not in course.columns:
         LOGGER.debug(
-            "EDA year-1 derivation skipped: course frame missing academic_year"
+            "EDA year-1 derivation skipped: course frame missing %s",
+            course_year_col,
         )
         return None
     course = course.assign(
-        _eda_year=_normalize_eda_year_label(course["academic_year"]),
+        _eda_year=course[course_year_col].astype("string").str.strip(),
         _eda_term=(
-            _normalize_eda_term_label(course["academic_term"])
-            if "academic_term" in course.columns
+            term_series_to_pdp(course[course_term_col])
+            if course_term_col in course.columns
             else pd.Series(pd.NA, index=course.index, dtype="string")
         ),
     )
@@ -168,6 +181,15 @@ def enrich_eda_cohort_year1_features(
     df_course: pd.DataFrame | None,
     *,
     min_num_credits_full_time: float = DEFAULT_MIN_NUM_CREDITS_FULL_TIME,
+    student_id_col: str = "student_id",
+    cohort_col: str = "cohort",
+    cohort_term_col: str = "cohort_term",
+    gpa_col: str = "gpa_group_year_1",
+    enrollment_intensity_col: str = "enrollment_intensity_first_term",
+    course_year_col: str = "academic_year",
+    course_term_col: str = "academic_term",
+    grade_col: str = "grade",
+    credits_attempted_col: str | None = None,
 ) -> pd.DataFrame:
     """
     Derive missing year-1 GPA / first-term enrollment intensity from course rows.
@@ -184,39 +206,55 @@ def enrich_eda_cohort_year1_features(
 
     Existing PDP columns are left unchanged. Returns ``df_cohort`` unchanged when
     both fields already exist or course data is insufficient.
+
+    Column names default to the post-aliasing PDP schema; pass ``*_col`` overrides
+    when calling on frames that use different physical names.
     """
-    need_gpa = "gpa_group_year_1" not in df_cohort.columns
-    need_intensity = "enrollment_intensity_first_term" not in df_cohort.columns
+    need_gpa = gpa_col not in df_cohort.columns
+    need_intensity = enrollment_intensity_col not in df_cohort.columns
     if not need_gpa and not need_intensity:
         return df_cohort
     if df_course is None or df_course.empty:
         return df_cohort
-    if "student_id" not in df_cohort.columns or "cohort" not in df_cohort.columns:
+    if student_id_col not in df_cohort.columns or cohort_col not in df_cohort.columns:
         LOGGER.debug(
-            "EDA year-1 derivation skipped: cohort missing student_id/cohort "
-            "after aliasing"
+            "EDA year-1 derivation skipped: cohort missing %s/%s after aliasing",
+            student_id_col,
+            cohort_col,
         )
         return df_cohort
 
-    course = _prepare_eda_course_frame(df_course)
+    course = _prepare_eda_course_frame(
+        df_course,
+        student_id_col=student_id_col,
+        course_year_col=course_year_col,
+        course_term_col=course_term_col,
+    )
     if course is None:
         return df_cohort
 
-    credits_col = _course_credits_attempted_col(course)
+    credits_col = _course_credits_attempted_col(
+        course, credits_attempted_col=credits_attempted_col
+    )
     out = df_cohort.copy()
     cohort_keys = out.assign(
-        _eda_year=_normalize_eda_year_label(out["cohort"]),
+        _eda_year=out[cohort_col].astype("string").str.strip(),
         _eda_term=(
-            _normalize_eda_term_label(out["cohort_term"])
-            if "cohort_term" in out.columns
+            term_series_to_pdp(out[cohort_term_col])
+            if cohort_term_col in out.columns
             else pd.Series(pd.NA, index=out.index, dtype="string")
         ),
-    )[["student_id", "_eda_year", "_eda_term"]]
+    )[[student_id_col, "_eda_year", "_eda_term"]]
 
-    if need_gpa and credits_col is not None and "grade" in course.columns:
-        graded = course.assign(
-            _gpa_points=_grade_to_gpa_points(course["grade"]),
-            _credits=pd.to_numeric(course[credits_col], errors="coerce"),
+    if need_gpa and credits_col is not None and grade_col in course.columns:
+        graded_src = apply_raw_course_grade_map(
+            course,
+            resolve_es_grade_map(None),
+            grade_col=grade_col,
+        )
+        graded = graded_src.assign(
+            _gpa_points=course_grade_numeric(graded_src, col=grade_col),
+            _credits=pd.to_numeric(graded_src[credits_col], errors="coerce"),
         )
         graded = graded.loc[
             graded["_gpa_points"].notna()
@@ -224,8 +262,8 @@ def enrich_eda_cohort_year1_features(
             & graded["_credits"].gt(0)
         ]
         year_courses = graded.merge(
-            cohort_keys[["student_id", "_eda_year"]].drop_duplicates(),
-            on=["student_id", "_eda_year"],
+            cohort_keys[[student_id_col, "_eda_year"]].drop_duplicates(),
+            on=[student_id_col, "_eda_year"],
             how="inner",
         )
         if not year_courses.empty:
@@ -233,30 +271,31 @@ def enrich_eda_cohort_year1_features(
                 year_courses.assign(
                     _quality=year_courses["_gpa_points"] * year_courses["_credits"]
                 )
-                .groupby("student_id", sort=False)
+                .groupby(student_id_col, sort=False)
                 .agg(_quality=("_quality", "sum"), _credits=("_credits", "sum"))
             )
             gpa = weighted["_quality"] / weighted["_credits"]
             out = out.merge(
-                gpa.rename("gpa_group_year_1").reset_index(),
-                on="student_id",
+                gpa.rename(gpa_col).reset_index(),
+                on=student_id_col,
                 how="left",
             )
             LOGGER.info(
-                "EDA derived gpa_group_year_1 for %s / %s students from course grades",
-                int(out["gpa_group_year_1"].notna().sum()),
+                "EDA derived %s for %s / %s students from course grades",
+                gpa_col,
+                int(out[gpa_col].notna().sum()),
                 len(out),
             )
         else:
             LOGGER.info(
-                "EDA could not derive gpa_group_year_1: no graded entry-year courses"
+                "EDA could not derive %s: no graded entry-year courses", gpa_col
             )
 
     if (
         need_intensity
         and credits_col is not None
-        and "cohort_term" in out.columns
-        and "academic_term" in course.columns
+        and cohort_term_col in out.columns
+        and course_term_col in course.columns
     ):
         attempted = course.assign(
             _credits=pd.to_numeric(course[credits_col], errors="coerce")
@@ -266,36 +305,38 @@ def enrich_eda_cohort_year1_features(
         ]
         first_term = attempted.merge(
             cohort_keys.dropna(subset=["_eda_term"]).drop_duplicates(),
-            on=["student_id", "_eda_year", "_eda_term"],
+            on=[student_id_col, "_eda_year", "_eda_term"],
             how="inner",
         )
         if not first_term.empty:
-            credits_sum = first_term.groupby("student_id", sort=False)["_credits"].sum()
-            intensity = pd.Series(
-                np.where(
-                    credits_sum.ge(min_num_credits_full_time),
-                    "FULL-TIME",
-                    "PART-TIME",
-                ),
-                index=credits_sum.index,
-                dtype="string",
+            credits_df = (
+                first_term.groupby(student_id_col, sort=False)["_credits"]
+                .sum()
+                .rename("num_credits_attempted")
+                .reset_index()
+            )
+            credits_df[enrollment_intensity_col] = student_term_enrollment_intensity(
+                credits_df,
+                min_num_credits_full_time=min_num_credits_full_time,
+                num_credits_col="num_credits_attempted",
             )
             out = out.merge(
-                intensity.rename("enrollment_intensity_first_term").reset_index(),
-                on="student_id",
+                credits_df[[student_id_col, enrollment_intensity_col]],
+                on=student_id_col,
                 how="left",
             )
             LOGGER.info(
-                "EDA derived enrollment_intensity_first_term for %s / %s students "
+                "EDA derived %s for %s / %s students "
                 "(full-time cutoff=%s credits)",
-                int(out["enrollment_intensity_first_term"].notna().sum()),
+                enrollment_intensity_col,
+                int(out[enrollment_intensity_col].notna().sum()),
                 len(out),
                 min_num_credits_full_time,
             )
         else:
             LOGGER.info(
-                "EDA could not derive enrollment_intensity_first_term: "
-                "no entry-term course credits"
+                "EDA could not derive %s: no entry-term course credits",
+                enrollment_intensity_col,
             )
 
     return out
