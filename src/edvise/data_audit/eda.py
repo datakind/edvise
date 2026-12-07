@@ -17,8 +17,6 @@ from edvise.data_audit.schemas._edvise_shared import (
     term_series_to_pdp,
 )
 from edvise.feature_generation.constants import DEFAULT_MIN_NUM_CREDITS_FULL_TIME
-from edvise.feature_generation.course import course_grade_numeric
-from edvise.feature_generation.student_term import student_term_enrollment_intensity
 from edvise.shared.utils import as_percent, validate_optional_column
 
 LOGGER = logging.getLogger(__name__)
@@ -224,6 +222,11 @@ def enrich_eda_cohort_year1_features(
         )
         return df_cohort
 
+    # Lazy imports: feature_generation.course imports data_audit.default_grade_map,
+    # which loads data_audit.__init__ → eda; a module-level import cycles.
+    from edvise.feature_generation.course import course_grade_numeric
+    from edvise.feature_generation.student_term import student_term_enrollment_intensity
+
     course = _prepare_eda_course_frame(
         df_course,
         student_id_col=student_id_col,
@@ -326,8 +329,7 @@ def enrich_eda_cohort_year1_features(
                 how="left",
             )
             LOGGER.info(
-                "EDA derived %s for %s / %s students "
-                "(full-time cutoff=%s credits)",
+                "EDA derived %s for %s / %s students (full-time cutoff=%s credits)",
                 enrollment_intensity_col,
                 int(out[enrollment_intensity_col].notna().sum()),
                 len(out),
