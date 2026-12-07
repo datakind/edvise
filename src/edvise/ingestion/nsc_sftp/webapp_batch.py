@@ -207,6 +207,22 @@ class InstitutionPair:
     course_split_path: str
 
 
+def stuck_school_message(pair: InstitutionPair, exc: BaseException) -> str:
+    """One line naming a school whose files did not land in bronze."""
+    text = str(exc)
+    if "storage.objects.get" in text or "403" in text:
+        reason = (
+            "GCS read denied (storage.objects.get). "
+            "Grant roles/storage.objectViewer on this institution's bucket."
+        )
+    else:
+        reason = " ".join(text.split())
+        if len(reason) > 240:
+            reason = reason[:237] + "..."
+    name = pair.institution_name.strip() or f"pdp_id={pair.pdp_id}"
+    return f"{name} (pdp_id={pair.pdp_id}, stamp={pair.stamp}): {reason}"
+
+
 REGISTRATION_ONLY_FINGERPRINT = "registration_only"
 _TMP_FINGERPRINT_PREFIX = re.compile(r"^[0-9a-f]{64}__(.+)$", re.IGNORECASE)
 
