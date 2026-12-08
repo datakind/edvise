@@ -350,8 +350,13 @@ class ModelInferenceTask:
             else inf.dict()
         )
 
-        # Get threshold from MLflow run params (logged during training), fallback to config
-        classification_threshold = 0.5
+        # Prefer MLflow-resolved threshold from training; then config; then 0.5
+        config_threshold = (
+            self.cfg.modeling.training.classification_threshold
+            if self.cfg.modeling and self.cfg.modeling.training
+            else 0.5
+        )
+        classification_threshold = float(config_threshold)
         try:
             client = MlflowClient()
             run = client.get_run(self.model_run_id)
@@ -362,16 +367,15 @@ class ModelInferenceTask:
                 logging.info(
                     "Using threshold from MLflow run: %s", classification_threshold
                 )
-            elif self.cfg.modeling and self.cfg.modeling.training:
-                classification_threshold = (
-                    self.cfg.modeling.training.classification_threshold
-                )
+            else:
                 logging.info(
                     "Using threshold from config: %s", classification_threshold
                 )
         except Exception as e:
             logging.warning(
-                "Could not get threshold from MLflow run, using default 0.5: %s", e
+                "Could not get threshold from MLflow run, using config/default %s: %s",
+                classification_threshold,
+                e,
             )
 
         pred_cfg = PredConfig(

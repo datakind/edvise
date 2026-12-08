@@ -247,7 +247,9 @@ def test_log_h2o_model_basic(
     preds.__getitem__.return_value = prob_frame
     mock_model.predict.return_value = preds
 
-    # eval metrics
+    from edvise.modeling.h2o_ml.evaluation import ThresholdSelectionResult
+
+    # eval metrics (+ threshold selection result)
     mock_eval.get_metrics_fixed_threshold_all_splits.return_value = (
         {"validate_logloss": 0.3},  # metrics dict
         {  # preds_cache dict
@@ -270,6 +272,7 @@ def test_log_h2o_model_basic(
                 "weights": None,
             },
         },
+        ThresholdSelectionResult(threshold=0.5, strategy="fixed"),
     )
     # H2OFrame → pandas for target
     target_frame = mock.MagicMock()

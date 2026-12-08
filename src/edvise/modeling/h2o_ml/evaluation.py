@@ -1,5 +1,6 @@
 import typing as t
 import logging
+from dataclasses import dataclass
 
 import tempfile
 import mlflow
@@ -36,6 +37,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 PosLabelType = t.Union[bool, str]
+ClassificationThresholdStrategy = t.Literal["fixed", "youden_j"]
 
 H2O_FRAMEWORK_DISPLAY_NAMES = {
     "GBM": "Boosted Decision Trees (GBM)",
@@ -44,6 +46,219 @@ H2O_FRAMEWORK_DISPLAY_NAMES = {
     "XRT": "Random Forest (XRT)",
     "GLM": "Linear Model (GLM)",
 }
+
+# Stakeholder-friendly grid used for both fixed config validation and Youden-J search.
+CLASSIFICATION_THRESHOLD_GRID_STEP = 0.05
+
+
+@dataclass(frozen=True)
+class ThresholdSelectionResult:
+    """Resolved classification cutoff and how it was chosen."""
+
+    threshold: float
+    strategy: ClassificationThresholdStrategy
+    selection_split: t.Optional[str] = None
+    youden_j: t.Optional[float] = None
+    tpr: t.Optional[float] = None
+    fpr: t.Optional[float] = None
+    fallback_reason: t.Optional[str] = None
+
+
+def _tpr_fpr_at_threshold(
+    y_true_bin: np.ndarray,
+    y_prob: np.ndarray,
+    threshold: float,
+    sample_weight: t.Optional[np.ndarray] = None,
+) -> tuple[float, float]:
+    """Compute TPR and FPR for a single probability cutoff."""
+    y_true_bin = np.asarray(y_true_bin).astype(int).ravel()
+    y_prob = np.asarray(y_prob).astype(float).ravel()
+    y_pred = (y_prob >= threshold).astype(int)
+
+    if sample_weight is None:
+        w = np.ones(len(y_true_bin), dtype=float)
+    else:
+        w = np.asarray(sample_weight, dtype=float).ravel()
+        if len(w) != len(y_true_bin):
+            raise ValueError("sample_weight must match y_true_bin length")
+        w = np.nan_to_num(w, nan=0.0)
+
+    tp = float(np.sum(w[(y_pred == 1) & (y_true_bin == 1)]))
+    fn = float(np.sum(w[(y_pred == 0) & (y_true_bin == 1)]))
+    fp = float(np.sum(w[(y_pred == 1) & (y_true_bin == 0)]))
+    tn = float(np.sum(w[(y_pred == 0) & (y_true_bin == 0)]))
+
+    tpr = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+    fpr = fp / (fp + tn) if (fp + tn) > 0 else 0.0
+    return tpr, fpr
+
+
+def select_classification_threshold(
+    y_true_bin: np.ndarray,
+    y_prob: np.ndarray,
+    *,
+    strategy: ClassificationThresholdStrategy = "fixed",
+    fallback_threshold: float = 0.5,
+    sample_weight: t.Optional[np.ndarray] = None,
+    grid_step: float = CLASSIFICATION_THRESHOLD_GRID_STEP,
+    selection_split: str = "validate",
+) -> ThresholdSelectionResult:
+    """
+    Resolve a classification threshold.
+
+    ``fixed`` returns ``fallback_threshold``.
+    ``youden_j`` searches multiples of ``grid_step`` on the provided labels/scores
+    and picks the cutoff maximizing Youden's J (TPR - FPR). Ties prefer the
+    threshold closest to 0.5, then the lower threshold (higher recall).
+    """
+    if strategy == "fixed":
+        return ThresholdSelectionResult(
+            threshold=float(fallback_threshold),
+            strategy="fixed",
+        )
+
+    if strategy != "youden_j":
+        raise ValueError(
+            f"Unknown classification_threshold_strategy={strategy!r}; "
+            "expected 'fixed' or 'youden_j'"
+        )
+
+    y_true_bin = np.asarray(y_true_bin).astype(int).ravel()
+    y_prob = np.asarray(y_prob).astype(float).ravel()
+
+    if y_true_bin.size == 0 or y_prob.size == 0:
+        LOGGER.warning(
+            "Youden-J threshold selection fell back to %s: empty validation arrays",
+            fallback_threshold,
+        )
+        return ThresholdSelectionResult(
+            threshold=float(fallback_threshold),
+            strategy="youden_j",
+            selection_split=selection_split,
+            fallback_reason="empty_arrays",
+        )
+
+    if y_true_bin.size != y_prob.size:
+        raise ValueError("y_true_bin and y_prob must have the same length")
+
+    if np.unique(y_true_bin).size < 2:
+        LOGGER.warning(
+            "Youden-J threshold selection fell back to %s: "
+            "validation labels lack both classes",
+            fallback_threshold,
+        )
+        return ThresholdSelectionResult(
+            threshold=float(fallback_threshold),
+            strategy="youden_j",
+            selection_split=selection_split,
+            fallback_reason="insufficient_label_diversity",
+        )
+
+    if not np.isfinite(y_prob).all():
+        LOGGER.warning(
+            "Youden-J threshold selection fell back to %s: non-finite probabilities",
+            fallback_threshold,
+        )
+        return ThresholdSelectionResult(
+            threshold=float(fallback_threshold),
+            strategy="youden_j",
+            selection_split=selection_split,
+            fallback_reason="non_finite_probabilities",
+        )
+
+    thresholds = np.round(
+        np.arange(0.0, 1.0 + (grid_step / 2.0), grid_step),
+        decimals=10,
+    )
+
+    best_threshold = float(fallback_threshold)
+    best_j = float("-inf")
+    best_tpr = 0.0
+    best_fpr = 0.0
+    best_dist_to_half = float("inf")
+
+    for thr in thresholds:
+        thr_f = float(thr)
+        tpr, fpr = _tpr_fpr_at_threshold(
+            y_true_bin, y_prob, thr_f, sample_weight=sample_weight
+        )
+        j = tpr - fpr
+        dist_to_half = abs(thr_f - 0.5)
+        # Maximize J; break ties toward 0.5, then toward lower threshold (more recall).
+        is_better = (
+            j > best_j
+            or (
+                np.isclose(j, best_j)
+                and (
+                    dist_to_half < best_dist_to_half
+                    or (
+                        np.isclose(dist_to_half, best_dist_to_half)
+                        and thr_f < best_threshold
+                    )
+                )
+            )
+        )
+        if is_better:
+            best_j = float(j)
+            best_threshold = thr_f
+            best_tpr = float(tpr)
+            best_fpr = float(fpr)
+            best_dist_to_half = dist_to_half
+
+    LOGGER.info(
+        "Selected classification_threshold=%.2f via youden_j on %s "
+        "(J=%.4f, TPR=%.4f, FPR=%.4f)",
+        best_threshold,
+        selection_split,
+        best_j,
+        best_tpr,
+        best_fpr,
+    )
+    return ThresholdSelectionResult(
+        threshold=best_threshold,
+        strategy="youden_j",
+        selection_split=selection_split,
+        youden_j=best_j,
+        tpr=best_tpr,
+        fpr=best_fpr,
+    )
+
+
+def _metrics_from_predictions(
+    *,
+    label: str,
+    y_true_bin: np.ndarray,
+    y_prob: np.ndarray,
+    classification_threshold: float,
+    sample_weight: t.Optional[np.ndarray],
+) -> dict[str, float]:
+    y_pred = (y_prob >= classification_threshold).astype(int)
+    w = sample_weight
+
+    acc = accuracy_score(y_true_bin, y_pred, sample_weight=w)
+    prec = precision_score(y_true_bin, y_pred, sample_weight=w, zero_division=0)
+    rec = recall_score(y_true_bin, y_pred, sample_weight=w)
+    f1 = f1_score(y_true_bin, y_pred, sample_weight=w)
+    auc = roc_auc_score(y_true_bin, y_prob, sample_weight=w)
+    ll = log_loss(y_true_bin, y_prob, sample_weight=w, labels=[0, 1])
+
+    tn, fp, fn, tp = confusion_matrix(
+        y_true_bin, y_pred, labels=[0, 1], sample_weight=w
+    ).ravel()
+
+    return {
+        f"{label}_threshold": float(classification_threshold),
+        f"{label}_precision": float(prec),
+        f"{label}_recall": float(rec),
+        f"{label}_accuracy": float(acc),
+        f"{label}_f1": float(f1),
+        f"{label}_roc_auc": float(auc),
+        f"{label}_log_loss": float(ll),
+        f"{label}_true_positives": float(tp),
+        f"{label}_true_negatives": float(tn),
+        f"{label}_false_positives": float(fp),
+        f"{label}_false_negatives": float(fn),
+    }
 
 
 def get_metrics_fixed_threshold_all_splits(
@@ -54,25 +269,26 @@ def get_metrics_fixed_threshold_all_splits(
     target_col: str,
     pos_label: PosLabelType,
     classification_threshold: float = 0.5,
+    classification_threshold_strategy: ClassificationThresholdStrategy = "fixed",
     sample_weight_col: t.Optional[str] = None,
     calibrator: t.Optional[calibration.SklearnCalibratorWrapper] = None,
-) -> tuple[t.Dict[str, float], dict]:
+) -> tuple[t.Dict[str, float], dict, ThresholdSelectionResult]:
     """
-    Compute metrics at a fixed threshold (default 0.5) for all splits.
-    If `calibrator` is given, metrics use calibrated probabilities.
-    If `return_cache=True`, also return the cached per-split arrays to avoid re-predicting.
+    Compute metrics for all splits at one resolved classification threshold.
+
+    When ``classification_threshold_strategy='youden_j'``, the cutoff is selected
+    from calibrated (if provided) validation probabilities, then applied unchanged
+    to train/validate/test. AUC and log loss remain threshold-independent.
     """
 
-    def _compute_metrics(frame: H2OFrame, label: str) -> tuple[dict, dict]:
+    def _predict_split(frame: H2OFrame) -> dict:
         preds = model.predict(frame)
         prob_col = utils._pick_pos_prob_column(preds, pos_label)
 
-        # Pull data
         df = utils._to_pandas(frame)
         y_true = df[target_col].to_numpy()
         y_prob_raw = utils._to_pandas(preds[prob_col]).to_numpy().reshape(-1)
 
-        # Calibrate if provided
         y_prob = (
             calibrator.transform(y_prob_raw) if calibrator is not None else y_prob_raw
         )
@@ -81,49 +297,56 @@ def get_metrics_fixed_threshold_all_splits(
         if sample_weight_col and sample_weight_col in df.columns:
             w = df[sample_weight_col].astype(float).fillna(0.0).to_numpy()
 
-        # Unify label space {0,1}
         y_true_bin = utils._binarize_targets(y_true, pos_label)
-        y_pred = (y_prob >= classification_threshold).astype(int)
-
-        # Metrics (all in {0,1})
-        acc = accuracy_score(y_true_bin, y_pred, sample_weight=w)
-        prec = precision_score(y_true_bin, y_pred, sample_weight=w, zero_division=0)
-        rec = recall_score(y_true_bin, y_pred, sample_weight=w)
-        f1 = f1_score(y_true_bin, y_pred, sample_weight=w)
-        auc = roc_auc_score(y_true_bin, y_prob, sample_weight=w)
-        ll = log_loss(y_true_bin, y_prob, sample_weight=w, labels=[0, 1])
-
-        tn, fp, fn, tp = confusion_matrix(
-            y_true_bin, y_pred, labels=[0, 1], sample_weight=w
-        ).ravel()
-
-        metrics = {
-            f"{label}_threshold": float(classification_threshold),
-            f"{label}_precision": float(prec),
-            f"{label}_recall": float(rec),
-            f"{label}_accuracy": float(acc),
-            f"{label}_f1": float(f1),
-            f"{label}_roc_auc": float(auc),
-            f"{label}_log_loss": float(ll),
-            f"{label}_true_positives": float(tp),
-            f"{label}_true_negatives": float(tn),
-            f"{label}_false_positives": float(fp),
-            f"{label}_false_negatives": float(fn),
-        }
-        preds = {
+        return {
             "y_true_bin": np.array(y_true_bin),
             "y_prob_raw": np.array(y_prob_raw),
             "y_prob": np.array(y_prob),
-            "weights": np.array(w),
+            "weights": np.array(w) if w is not None else None,
         }
-        return metrics, preds
 
-    metrics_train, preds_train = _compute_metrics(train, "train")
-    metrics_val, preds_val = _compute_metrics(valid, "validate")
-    metrics_test, preds_test = _compute_metrics(test, "test")
+    preds_train = _predict_split(train)
+    preds_val = _predict_split(valid)
+    preds_test = _predict_split(test)
+
+    threshold_selection = select_classification_threshold(
+        preds_val["y_true_bin"],
+        preds_val["y_prob"],
+        strategy=classification_threshold_strategy,
+        fallback_threshold=classification_threshold,
+        sample_weight=preds_val["weights"],
+        selection_split="validate",
+    )
+    resolved_threshold = threshold_selection.threshold
+
+    metrics_train = _metrics_from_predictions(
+        label="train",
+        y_true_bin=preds_train["y_true_bin"],
+        y_prob=preds_train["y_prob"],
+        classification_threshold=resolved_threshold,
+        sample_weight=preds_train["weights"],
+    )
+    metrics_val = _metrics_from_predictions(
+        label="validate",
+        y_true_bin=preds_val["y_true_bin"],
+        y_prob=preds_val["y_prob"],
+        classification_threshold=resolved_threshold,
+        sample_weight=preds_val["weights"],
+    )
+    metrics_test = _metrics_from_predictions(
+        label="test",
+        y_true_bin=preds_test["y_true_bin"],
+        y_prob=preds_test["y_prob"],
+        classification_threshold=resolved_threshold,
+        sample_weight=preds_test["weights"],
+    )
 
     out = {"model_id": model.model_id, **metrics_train, **metrics_val, **metrics_test}
-    return out, {"train": preds_train, "validate": preds_val, "test": preds_test}
+    return (
+        out,
+        {"train": preds_train, "validate": preds_val, "test": preds_test},
+        threshold_selection,
+    )
 
 
 def generate_all_classification_plots(
