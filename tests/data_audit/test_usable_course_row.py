@@ -8,7 +8,7 @@ from edvise.data_audit.schemas import (
     RawPDPCourseDataSchema,
 )
 from edvise.data_audit.standardizer import ESCourseStandardizer
-from edvise.data_audit.usable_course_row import select_usable_course_rows
+from edvise.data_audit.usable_course_row import drop_missing_course_identifiers
 from edvise.synth_generation.pdp import raw_course
 from edvise.utils.data_cleaning import drop_course_rows_missing_identifiers
 
@@ -31,7 +31,7 @@ def _edvise_row(**overrides: object) -> dict[str, object]:
     return row
 
 
-def test_select_usable_course_rows_keeps_present_identifiers() -> None:
+def test_drop_missing_course_identifiers_keeps_present_identifiers() -> None:
     df = pd.DataFrame(
         {
             "course_prefix": ["MATH", "ENG"],
@@ -39,12 +39,12 @@ def test_select_usable_course_rows_keeps_present_identifiers() -> None:
             "grade": ["A", "MISSING"],
         }
     )
-    kept = select_usable_course_rows(df)
+    kept = drop_missing_course_identifiers(df)
     assert kept is df
     assert kept["grade"].tolist() == ["A", "MISSING"]
 
 
-def test_select_usable_course_rows_rejects_null_and_missing_text() -> None:
+def test_drop_missing_course_identifiers_rejects_null_and_missing_text() -> None:
     df = pd.DataFrame(
         {
             "course_prefix": ["MATH", None, "MISSING", " missing ", "ENG", "HIST"],
@@ -61,15 +61,17 @@ def test_select_usable_course_rows_rejects_null_and_missing_text() -> None:
         index=[4, 5, 6, 7, 8, 9],
     )
     original_prefix = df["course_prefix"].tolist()
-    kept = select_usable_course_rows(df)
+    kept = drop_missing_course_identifiers(df)
     assert kept["learner_id"].tolist() == ["keep"]
     assert kept.index.tolist() == [4]
     assert df["course_prefix"].tolist() == original_prefix
 
 
-def test_select_usable_course_rows_rejects_every_row_when_column_missing() -> None:
+def test_drop_missing_course_identifiers_rejects_every_row_when_column_missing() -> (
+    None
+):
     df = pd.DataFrame({"course_prefix": ["MATH"], "learner_id": ["s1"]})
-    kept = select_usable_course_rows(df)
+    kept = drop_missing_course_identifiers(df)
     assert kept.empty
     assert list(kept.columns) == ["course_prefix", "learner_id"]
     assert len(df) == 1

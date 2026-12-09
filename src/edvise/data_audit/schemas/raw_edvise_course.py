@@ -31,7 +31,7 @@ from edvise.data_audit.schemas._edvise_shared import (
     StudentIdField,
     YEAR_PATTERN,
 )
-from edvise.utils.data_cleaning import select_usable_course_rows
+from edvise.utils.data_cleaning import drop_missing_course_identifiers
 
 # Letter grades and non-GPA status codes per product spec
 ALLOWED_LETTER_GRADES = {
@@ -146,7 +146,7 @@ class RawEdviseCourseDataSchema(pda.DataFrameModel):
     academic_year, academic_term, course_prefix, course_number,
     grade, course_credits_attempted, course_credits_earned.
     ``course_prefix`` and ``course_number`` stay required and non-null.
-    :func:`edvise.utils.data_cleaning.select_usable_course_rows` runs before
+    :func:`edvise.utils.data_cleaning.drop_missing_course_identifiers` runs before
     checks and drops rows where either identifier is null or the text
     ``MISSING``. Edvise standardization does not drop those rows again.
     Optional columns (e.g. course_title, course_section_id, source_term_key) may be
@@ -271,7 +271,7 @@ class RawEdviseCourseDataSchema(pda.DataFrameModel):
         null and the row is removed. A real null in either field is removed
         the same way; a null that remains would fail the non-null schema.
         """
-        check_obj = select_usable_course_rows(check_obj)
+        check_obj = drop_missing_course_identifiers(check_obj)
         check_obj = _apply_course_schema_transforms(check_obj)
         return super().validate(
             check_obj, head, tail, sample, random_state, lazy, inplace

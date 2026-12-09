@@ -149,8 +149,9 @@ class PDPCourseStandardizer:
 class ESCourseStandardizer:
     """Edvise course rows.
 
-    The course schema converter removes rows whose ``course_prefix`` or
-    ``course_number`` is null or the text ``MISSING`` before validation.
+    :func:`edvise.utils.data_cleaning.drop_missing_course_identifiers` removes
+    rows whose ``course_prefix`` or ``course_number`` is null or the text
+    ``MISSING`` before validation.
     This step replaces any remaining ``MISSING`` sentinels with null.
     """
 

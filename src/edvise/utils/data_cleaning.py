@@ -162,12 +162,12 @@ def usable_course_row_mask(df: pd.DataFrame) -> pd.Series:
     return present
 
 
-def select_usable_course_rows(df: pd.DataFrame) -> pd.DataFrame:
-    """Keep course rows with a usable prefix and number.
+def drop_missing_course_identifiers(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop course rows whose prefix or number is null or the text ``MISSING``.
 
-    Shared pre-validation converter for the Edvise and PDP course schemas,
-    and the filter edvise-api uses when listing inference terms from an
-    upload that has not been validated yet. The index of kept rows is
+    Shared pre-validation converter for the Edvise course schema. PDP
+    validation applies the same mask through
+    :func:`drop_course_rows_missing_identifiers`. The index of kept rows is
     preserved. When either identifier column is missing, an empty frame with
     the original columns is returned.
     """
