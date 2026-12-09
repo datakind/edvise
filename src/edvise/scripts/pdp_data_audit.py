@@ -268,7 +268,7 @@ class PDPDataAuditTask:
         else:
             log_pre_cohort_courses(df_course_validated, self.cfg.student_id_col)
 
-        # Course exploratory EDA (pre-standardize; row prep is still in :class:`PDPCourseStandardizer`)
+        # Course exploratory EDA. Identifier rows were removed during validation.
         log_grade_distribution(df_course_validated)
         # Log high null columns
         log_high_null_columns(df_course_validated)

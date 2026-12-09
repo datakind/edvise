@@ -141,24 +141,14 @@ def replace_missing_sentinel(series: pd.Series) -> pd.Series:
 
 
 # Course rows need both identifiers. ``MISSING`` counts as null.
-COURSE_IDENTIFIER_COLUMNS: tuple[str, str] = ("course_prefix", "course_number")
+_COURSE_IDENTIFIER_COLUMNS: tuple[str, str] = ("course_prefix", "course_number")
 
 
-def usable_course_row_mask(df: pd.DataFrame) -> pd.Series:
-    """True for rows with both ``course_prefix`` and ``course_number``.
-
-    The text ``MISSING`` is treated as null via :func:`missing_sentinel_mask`.
-    Every row is False when either identifier column is absent.
-    """
-    if not set(COURSE_IDENTIFIER_COLUMNS).issubset(df.columns):
-        return pd.Series(False, index=df.index)
-    present = pd.Series(True, index=df.index)
-    for col in COURSE_IDENTIFIER_COLUMNS:
-        series = df[col]
-        col_present = series.notna()
-        if _holds_missing_sentinel_text(series):
-            col_present = col_present & ~missing_sentinel_mask(series)
-        present = present & col_present
+def _course_identifier_present(series: pd.Series) -> pd.Series:
+    """True where ``series`` is present. The text ``MISSING`` counts as null."""
+    present = series.notna()
+    if _holds_missing_sentinel_text(series):
+        present = present & ~missing_sentinel_mask(series)
     return present
 
 
@@ -195,18 +185,20 @@ def strip_upper_strings_to_cats(series: pd.Series) -> pd.Series:
 
 def drop_course_rows_missing_identifiers(df_course: pd.DataFrame) -> pd.DataFrame:
     """
-    Drop rows from raw course dataset missing key course identifiers,
-    specifically course prefix and number, which supposedly are partial records
-    from students' enrollments at *other* institutions -- not wanted here!
+    Drop rows missing ``course_prefix`` or ``course_number``.
 
-    The text ``MISSING`` is treated as null via :func:`usable_course_row_mask`.
-    Edvise and PDP course validation both call this before Pandera checks.
-    Returns ``df_course`` unchanged when every row is already usable, or when
-    an identifier column is absent so schema validation can report it.
+    The text ``MISSING`` (any case, trimmed) counts as null, using the same
+    scan as :func:`replace_missing_sentinel`. A row is kept only when both
+    identifiers are present. Edvise and PDP course schemas call this before
+    Pandera checks. When nothing is rejected, ``df_course`` is returned
+    unchanged and the transfer-row audit below is skipped. An absent
+    identifier column is left in place so schema validation can report it.
     """
-    if not set(COURSE_IDENTIFIER_COLUMNS).issubset(df_course.columns):
+    if not set(_COURSE_IDENTIFIER_COLUMNS).issubset(df_course.columns):
         return df_course
-    present_mask = usable_course_row_mask(df_course)
+    present_mask = _course_identifier_present(
+        df_course["course_prefix"]
+    ) & _course_identifier_present(df_course["course_number"])
     if bool(present_mask.all()):
         return df_course
 
