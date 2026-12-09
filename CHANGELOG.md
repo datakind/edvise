@@ -1,3 +1,11 @@
+## 1.23.0 (2026-12-09)
+- fix: clarify features table mapping for grouped section pass and completion rate features (#421)
+- feat: alias ES cohort columns for EDA charts (#423)
+- feat: genai mapped eda inputs (#425)
+- feat: eda derive year1 features (#426)
+- feat: heatmap-endpoints (#427)
+- fix: fail NSC registration when a school does not land in bronze (#428)
+
 ## 1.22.1 (2026-11-02)
 - fix(genai): match boolean values to string map_values keys (#410)
 - fix: skip empty group metrics during bias evaluation in model cards (#413)
