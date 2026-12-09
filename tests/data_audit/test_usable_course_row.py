@@ -8,6 +8,7 @@ from edvise.data_audit.schemas import (
     RawPDPCourseDataSchema,
 )
 from edvise.data_audit.standardizer import ESCourseStandardizer
+from edvise.dataio.read import read_raw_es_course_data, read_raw_pdp_course_data
 from edvise.synth_generation.pdp import raw_course
 from edvise.utils.data_cleaning import drop_course_rows_missing_identifiers
 
@@ -134,6 +135,50 @@ def test_pdp_validation_of_only_null_identifiers_is_empty() -> None:
     validated = RawPDPCourseDataSchema.validate(df, lazy=True)
     assert validated.empty
     assert "course_prefix" in validated.columns
+
+
+def test_course_reads_drop_identifiers_before_school_converter(tmp_path) -> None:
+    """School dataio converters still run, and only on rows with both identifiers."""
+    seen: dict[str, list[str]] = {}
+
+    def school_converter(df: pd.DataFrame) -> pd.DataFrame:
+        seen["prefix"] = df["course_prefix"].astype("string").tolist()
+        out = df.copy()
+        out["course_number"] = out["course_number"].astype("string") + "-x"
+        return out
+
+    es_path = tmp_path / "es_course.csv"
+    pd.DataFrame(
+        [
+            _edvise_row(),
+            _edvise_row(learner_id="s2", course_prefix="MISSING"),
+        ]
+    ).to_csv(es_path, index=False)
+    es_validated = read_raw_es_course_data(
+        file_path=str(es_path),
+        schema=RawEdviseCourseDataSchema,
+        converter_func=school_converter,
+    )
+    assert seen["prefix"] == ["MATH"]
+    assert es_validated["learner_id"].tolist() == ["s1"]
+    assert es_validated["course_number"].astype("string").tolist() == ["101-x"]
+
+    fixture = pd.read_csv(
+        "tests/fixtures/raw_pdp_course_data.csv", dtype="string", nrows=1
+    )
+    missing = fixture.copy()
+    missing["Course Prefix"] = "MISSING"
+    pdp_path = tmp_path / "pdp_course.csv"
+    pd.concat([fixture, missing], ignore_index=True).to_csv(pdp_path, index=False)
+    pdp_validated = read_raw_pdp_course_data(
+        file_path=str(pdp_path),
+        schema=RawPDPCourseDataSchema,
+        dttm_format="%Y%m%d",
+        converter_func=school_converter,
+    )
+    assert seen["prefix"] == ["ABCD"]
+    assert len(pdp_validated) == 1
+    assert pdp_validated["course_number"].astype("string").tolist() == ["9999-x"]
 
 
 def test_drop_course_rows_missing_identifiers_treats_missing_text() -> None:

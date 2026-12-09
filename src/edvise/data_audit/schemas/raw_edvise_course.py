@@ -148,7 +148,8 @@ class RawEdviseCourseDataSchema(pda.DataFrameModel):
     ``course_prefix`` and ``course_number`` stay required and non-null.
     :func:`edvise.utils.data_cleaning.drop_course_rows_missing_identifiers` runs before
     checks and drops rows where either identifier is null or the text
-    ``MISSING``. Edvise standardization does not drop those rows again.
+    ``MISSING``. Course reads run that helper before any school converter.
+    Edvise standardization does not drop those rows again.
     Optional columns (e.g. course_title, course_section_id, source_term_key) may be
     missing from the DataFrame or contain nulls; when present they are validated.
     Pandera does **not** enforce composite row uniqueness on this model

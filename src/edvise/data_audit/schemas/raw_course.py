@@ -35,10 +35,9 @@ class RawPDPCourseDataSchema(pda.DataFrameModel):
 
     ``course_prefix`` and ``course_number`` are required and non-null.
     :func:`edvise.utils.data_cleaning.drop_course_rows_missing_identifiers`
-    runs first. It uses the shared usable-row mask (the text ``MISSING``
-    counts as null), drops rows that fail it, and logs transfer-row drops.
-    A PDP file can still include other-institution rows with no local prefix
-    or number; those rows are removed before checks.
+    runs before checks. Course reads also run it before any school converter.
+    The text ``MISSING`` counts as null. Other-institution rows with no local
+    prefix or number are removed, so the file can still validate.
 
     References:
         - https://help.studentclearinghouse.org/pdp/knowledge-base/course-level-analysis-ready-file-data-dictionary

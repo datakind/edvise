@@ -95,7 +95,7 @@ class PDPDataAuditTask:
         self.cohort_std = PDPCohortStandardizer()
         self.course_std = PDPCourseStandardizer()
         # Use default converter to handle duplicates if none provided.
-        # Usable course rows are filtered once, inside schema validation.
+        # Course reads drop empty identifiers before this converter.
         self.course_converter_func: ConverterFunc = (
             handling_duplicates
             if course_converter_func is None
