@@ -27,11 +27,7 @@ from edvise.data_audit.standardizer import (
 )
 from edvise.utils.academic_terms import log_configured_first_term_of_year
 from edvise.utils.databricks import get_spark_session
-from edvise.utils.data_cleaning import (
-    drop_course_rows_missing_identifiers,
-    handling_duplicates,
-    resolve_misjoin_merge_key,
-)
+from edvise.utils.data_cleaning import handling_duplicates, resolve_misjoin_merge_key
 
 from edvise.dataio.path_management import pick_existing_path
 from edvise.dataio.read import (
@@ -98,20 +94,13 @@ class PDPDataAuditTask:
         self.spark = get_spark_session()
         self.cohort_std = PDPCohortStandardizer()
         self.course_std = PDPCourseStandardizer()
-        # Duplicates (or a school converter) first, so a school can fill
-        # identifiers. Then drop rows that still lack a usable prefix and
-        # number, including the text MISSING, and log transfer-row drops.
-        # Schema validation applies the same usable-row rule again.
-        base_course_converter: ConverterFunc = (
+        # Use default converter to handle duplicates if none provided.
+        # Usable course rows are filtered once, inside schema validation.
+        self.course_converter_func: ConverterFunc = (
             handling_duplicates
             if course_converter_func is None
             else course_converter_func
         )
-
-        def _course_converter(df: pd.DataFrame) -> pd.DataFrame:
-            return drop_course_rows_missing_identifiers(base_course_converter(df))
-
-        self.course_converter_func: ConverterFunc = _course_converter
         self.cohort_converter_func: t.Optional[ConverterFunc] = cohort_converter_func
 
     def run(self):

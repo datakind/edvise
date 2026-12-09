@@ -106,23 +106,95 @@ def replace_values_with_null(
     return df[col].replace(to_replace=to_replace, value=None)
 
 
+def _holds_missing_sentinel_text(series: pd.Series) -> bool:
+    return (
+        pd.api.types.is_object_dtype(series.dtype)
+        or pd.api.types.is_string_dtype(series.dtype)
+        or isinstance(series.dtype, pd.CategoricalDtype)
+    )
+
+
+def missing_sentinel_mask(series: pd.Series) -> pd.Series:
+    """True where ``series`` is the text ``MISSING`` (any case, trimmed).
+
+    Non-text values, including pandas nulls, are False. This is the scan
+    :func:`replace_missing_sentinel` and the course-identifier filter share.
+    """
+    if not _holds_missing_sentinel_text(series):
+        return pd.Series(False, index=series.index)
+    return series.astype("string").str.strip().str.upper().eq("MISSING").fillna(False)
+
+
 def replace_missing_sentinel(series: pd.Series) -> pd.Series:
     """Replace the string ``MISSING`` (any case, trimmed) with null.
 
     Returns ``series`` unchanged when it has no such values.
     """
-    if not (
-        pd.api.types.is_object_dtype(series.dtype)
-        or pd.api.types.is_string_dtype(series.dtype)
-        or isinstance(series.dtype, pd.CategoricalDtype)
-    ):
+    if not _holds_missing_sentinel_text(series):
         return series
-    hit = series.astype("string").str.strip().str.upper().eq("MISSING").fillna(False)
+    hit = missing_sentinel_mask(series)
     if not bool(hit.any()):
         return series
     if isinstance(series.dtype, pd.CategoricalDtype):
         series = series.astype("object")
     return series.mask(hit)
+
+
+# Course rows need both identifiers. ``MISSING`` counts as null.
+COURSE_IDENTIFIER_COLUMNS: tuple[str, str] = ("course_prefix", "course_number")
+
+
+def usable_course_row_mask(df: pd.DataFrame) -> pd.Series:
+    """True for rows with both ``course_prefix`` and ``course_number``.
+
+    The text ``MISSING`` is treated as null via :func:`missing_sentinel_mask`.
+    Every row is False when either identifier column is absent.
+    """
+    if not set(COURSE_IDENTIFIER_COLUMNS).issubset(df.columns):
+        return pd.Series(False, index=df.index)
+    present = pd.Series(True, index=df.index)
+    for col in COURSE_IDENTIFIER_COLUMNS:
+        series = df[col]
+        col_present = series.notna()
+        if _holds_missing_sentinel_text(series):
+            col_present = col_present & ~missing_sentinel_mask(series)
+        present = present & col_present
+    return present
+
+
+def select_usable_course_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep course rows with a usable prefix and number.
+
+    Shared pre-validation converter for the Edvise and PDP course schemas,
+    and the filter edvise-api uses when listing inference terms from an
+    upload that has not been validated yet. The index of kept rows is
+    preserved. When either identifier column is missing, an empty frame with
+    the original columns is returned.
+    """
+    if not set(COURSE_IDENTIFIER_COLUMNS).issubset(df.columns):
+        if len(df):
+            missing_cols = [
+                col for col in COURSE_IDENTIFIER_COLUMNS if col not in df.columns
+            ]
+            LOGGER.warning(
+                "Rejected all %s course row(s); missing identifier column(s) %s.",
+                len(df),
+                missing_cols,
+            )
+        return df.iloc[0:0].copy()
+
+    present = usable_course_row_mask(df)
+    if bool(present.all()):
+        return df
+    n_rejected = int((~present).sum())
+    LOGGER.warning(
+        "Rejected %s of %s course row(s) (%.1f%%) missing course_prefix or "
+        "course_number; the text MISSING is treated as null.",
+        n_rejected,
+        len(df),
+        (n_rejected / len(df)) * 100.0,
+    )
+    return df.loc[present].copy()
 
 
 def replace_missing_sentinel_with_null(df: pd.DataFrame) -> pd.DataFrame:
@@ -162,12 +234,15 @@ def drop_course_rows_missing_identifiers(df_course: pd.DataFrame) -> pd.DataFram
     specifically course prefix and number, which supposedly are partial records
     from students' enrollments at *other* institutions -- not wanted here!
 
-    The text ``MISSING`` is treated as null via
-    :func:`edvise.data_audit.usable_course_row.course_identifier_is_present`.
+    The text ``MISSING`` is treated as null via :func:`usable_course_row_mask`.
     PDP standardization calls this to log transfer rows that lack a prefix
-    or number.
+    or number. Returns ``df_course`` unchanged when every row is already usable.
     """
-    from edvise.data_audit.usable_course_row import course_identifier_is_present
+    if not set(COURSE_IDENTIFIER_COLUMNS).issubset(df_course.columns):
+        return df_course
+    present_mask = usable_course_row_mask(df_course)
+    if bool(present_mask.all()):
+        return df_course
 
     # HACK: infer the correct student id col in raw data from the data itself
     student_id_col = (
@@ -179,9 +254,6 @@ def drop_course_rows_missing_identifiers(df_course: pd.DataFrame) -> pd.DataFram
     )
     students_before = df_course[student_id_col].nunique()
 
-    present_mask = course_identifier_is_present(
-        df_course["course_prefix"]
-    ) & course_identifier_is_present(df_course["course_number"])
     drop_mask = ~present_mask
     num_dropped_rows = int(drop_mask.sum())
     pct_dropped_rows = (

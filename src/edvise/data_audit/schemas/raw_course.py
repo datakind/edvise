@@ -34,11 +34,11 @@ class RawPDPCourseDataSchema(pda.DataFrameModel):
     data types (including categorical categories), acceptable value ranges, and more.
 
     ``course_prefix`` and ``course_number`` are required and non-null.
-    :func:`edvise.data_audit.usable_course_row.select_usable_course_rows` runs
-    first and drops rows where either identifier is null or the text
-    ``MISSING``. A PDP file can still include other-institution rows that have
-    no local prefix or number; those rows are removed before checks, and the
-    validated frame contains only rows with both identifiers.
+    :func:`edvise.utils.data_cleaning.drop_course_rows_missing_identifiers`
+    runs first. It uses the shared usable-row mask (the text ``MISSING``
+    counts as null), drops rows that fail it, and logs transfer-row drops.
+    A PDP file can still include other-institution rows with no local prefix
+    or number; those rows are removed before checks.
 
     References:
         - https://help.studentclearinghouse.org/pdp/knowledge-base/course-level-analysis-ready-file-data-dictionary
@@ -170,9 +170,7 @@ class RawPDPCourseDataSchema(pda.DataFrameModel):
         inplace: bool = False,
     ) -> pd.DataFrame:
         """Drop rows without a usable course prefix and number, then validate."""
-        from edvise.data_audit.usable_course_row import select_usable_course_rows
-
-        check_obj = select_usable_course_rows(check_obj)
+        check_obj = utils.data_cleaning.drop_course_rows_missing_identifiers(check_obj)
         return super().validate(
             check_obj, head, tail, sample, random_state, lazy, inplace
         )
