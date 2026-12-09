@@ -161,7 +161,14 @@ def drop_course_rows_missing_identifiers(df_course: pd.DataFrame) -> pd.DataFram
     Drop rows from raw course dataset missing key course identifiers,
     specifically course prefix and number, which supposedly are partial records
     from students' enrollments at *other* institutions -- not wanted here!
+
+    The text ``MISSING`` is treated as null via
+    :func:`edvise.data_audit.usable_course_row.course_identifier_is_present`.
+    PDP standardization calls this to log transfer rows that lack a prefix
+    or number.
     """
+    from edvise.data_audit.usable_course_row import course_identifier_is_present
+
     # HACK: infer the correct student id col in raw data from the data itself
     student_id_col = (
         "student_guid"
@@ -172,9 +179,9 @@ def drop_course_rows_missing_identifiers(df_course: pd.DataFrame) -> pd.DataFram
     )
     students_before = df_course[student_id_col].nunique()
 
-    # Identify rows missing either identifier
-    id_cols = ["course_prefix", "course_number"]
-    present_mask = df_course[id_cols].notna().all(axis=1)
+    present_mask = course_identifier_is_present(
+        df_course["course_prefix"]
+    ) & course_identifier_is_present(df_course["course_number"])
     drop_mask = ~present_mask
     num_dropped_rows = int(drop_mask.sum())
     pct_dropped_rows = (

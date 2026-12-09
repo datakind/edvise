@@ -144,6 +144,10 @@ class RawEdviseCourseDataSchema(pda.DataFrameModel):
     Required (must be present, non-null, format-checked): learner_id,
     academic_year, academic_term, course_prefix, course_number,
     grade, course_credits_attempted, course_credits_earned.
+    ``course_prefix`` and ``course_number`` stay required and non-null.
+    :func:`edvise.data_audit.usable_course_row.select_usable_course_rows` runs
+    before checks and drops rows where either identifier is null or the text
+    ``MISSING``. There is no separate Edvise audit drop for those rows.
     Optional columns (e.g. course_title, course_section_id, source_term_key) may be
     missing from the DataFrame or contain nulls; when present they are validated.
     Pandera does **not** enforce composite row uniqueness on this model
@@ -260,7 +264,15 @@ class RawEdviseCourseDataSchema(pda.DataFrameModel):
         lazy: bool = False,
         inplace: bool = False,
     ) -> pd.DataFrame:
-        """Normalize academic_term and term_pell_recipient before validation."""
+        """Drop unusable course identifiers, then normalize terms before checks.
+
+        ``MISSING`` in ``course_prefix`` or ``course_number`` is treated as
+        null and the row is removed. A real null in either field is removed
+        the same way; a null that remains would fail the non-null schema.
+        """
+        from edvise.data_audit.usable_course_row import select_usable_course_rows
+
+        check_obj = select_usable_course_rows(check_obj)
         check_obj = _apply_course_schema_transforms(check_obj)
         return super().validate(
             check_obj, head, tail, sample, random_state, lazy, inplace

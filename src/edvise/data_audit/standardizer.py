@@ -147,7 +147,12 @@ class PDPCourseStandardizer:
 
 
 class ESCourseStandardizer:
-    """Edvise course rows: no extra standardization until school-specific steps exist."""
+    """Edvise course rows.
+
+    The course schema converter removes rows whose ``course_prefix`` or
+    ``course_number`` is null or the text ``MISSING`` before validation.
+    This step replaces any remaining ``MISSING`` sentinels with null.
+    """
 
     def standardize(self, df: pd.DataFrame) -> pd.DataFrame:
         return replace_missing_sentinel_with_null(df)
