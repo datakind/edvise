@@ -33,6 +33,12 @@ class RawPDPCourseDataSchema(pda.DataFrameModel):
     Schema (aka ``DataFrameModel``) for raw PDP course data that validates columns,
     data types (including categorical categories), acceptable value ranges, and more.
 
+    ``course_prefix`` and ``course_number`` are required and non-null.
+    :func:`edvise.utils.data_cleaning.drop_course_rows_missing_identifiers`
+    runs before checks. Course reads also run it before any school converter.
+    The text ``MISSING`` counts as null. Other-institution rows with no local
+    prefix or number are removed, so the file can still validate.
+
     References:
         - https://help.studentclearinghouse.org/pdp/knowledge-base/course-level-analysis-ready-file-data-dictionary
         - https://pandera.readthedocs.io/en/stable/dataframe_models.html
@@ -48,8 +54,8 @@ class RawPDPCourseDataSchema(pda.DataFrameModel):
     cohort_term: pt.Series[pd.CategoricalDtype] = TermField()
     academic_year: pt.Series["string"] = pda.Field(nullable=True)
     academic_term: pt.Series[pd.CategoricalDtype] = TermField(nullable=True)
-    course_prefix: pt.Series["string"] = pda.Field(nullable=True)
-    course_number: pt.Series["string"] = pda.Field(nullable=True)
+    course_prefix: pt.Series["string"] = pda.Field(nullable=False)
+    course_number: pt.Series["string"] = pda.Field(nullable=False)
     section_id: pt.Series["string"] = pda.Field(nullable=True)
     course_name: pt.Series["string"] = pda.Field(nullable=True)
     course_cip: pt.Series["string"] = pda.Field(nullable=True)
@@ -149,6 +155,23 @@ class RawPDPCourseDataSchema(pda.DataFrameModel):
             df[col_attempted].ge(df[col_earned])
             # since pandas treats NA != NA, we also need to allow for nulls
             | df[[col_attempted, col_earned]].isna().any(axis="columns")
+        )
+
+    @classmethod
+    def validate(
+        cls,
+        check_obj: pd.DataFrame,
+        head: t.Optional[int] = None,
+        tail: t.Optional[int] = None,
+        sample: t.Optional[int] = None,
+        random_state: t.Optional[int] = None,
+        lazy: bool = False,
+        inplace: bool = False,
+    ) -> pd.DataFrame:
+        """Drop rows without a usable course prefix and number, then validate."""
+        check_obj = utils.data_cleaning.drop_course_rows_missing_identifiers(check_obj)
+        return super().validate(
+            check_obj, head, tail, sample, random_state, lazy, inplace
         )
 
     class Config:

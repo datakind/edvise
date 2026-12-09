@@ -94,7 +94,8 @@ class PDPDataAuditTask:
         self.spark = get_spark_session()
         self.cohort_std = PDPCohortStandardizer()
         self.course_std = PDPCourseStandardizer()
-        # Use default converter to handle duplicates if none provided
+        # Use default converter to handle duplicates if none provided.
+        # Course reads drop empty identifiers before this converter.
         self.course_converter_func: ConverterFunc = (
             handling_duplicates
             if course_converter_func is None
@@ -267,7 +268,7 @@ class PDPDataAuditTask:
         else:
             log_pre_cohort_courses(df_course_validated, self.cfg.student_id_col)
 
-        # Course exploratory EDA (pre-standardize; row prep is still in :class:`PDPCourseStandardizer`)
+        # Course exploratory EDA. Identifier rows were removed during validation.
         log_grade_distribution(df_course_validated)
         # Log high null columns
         log_high_null_columns(df_course_validated)
