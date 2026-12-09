@@ -162,41 +162,6 @@ def usable_course_row_mask(df: pd.DataFrame) -> pd.Series:
     return present
 
 
-def drop_missing_course_identifiers(df: pd.DataFrame) -> pd.DataFrame:
-    """Drop course rows whose prefix or number is null or the text ``MISSING``.
-
-    Shared pre-validation converter for the Edvise course schema. PDP
-    validation applies the same mask through
-    :func:`drop_course_rows_missing_identifiers`. The index of kept rows is
-    preserved. When either identifier column is missing, an empty frame with
-    the original columns is returned.
-    """
-    if not set(COURSE_IDENTIFIER_COLUMNS).issubset(df.columns):
-        if len(df):
-            missing_cols = [
-                col for col in COURSE_IDENTIFIER_COLUMNS if col not in df.columns
-            ]
-            LOGGER.warning(
-                "Rejected all %s course row(s); missing identifier column(s) %s.",
-                len(df),
-                missing_cols,
-            )
-        return df.iloc[0:0].copy()
-
-    present = usable_course_row_mask(df)
-    if bool(present.all()):
-        return df
-    n_rejected = int((~present).sum())
-    LOGGER.warning(
-        "Rejected %s of %s course row(s) (%.1f%%) missing course_prefix or "
-        "course_number; the text MISSING is treated as null.",
-        n_rejected,
-        len(df),
-        (n_rejected / len(df)) * 100.0,
-    )
-    return df.loc[present].copy()
-
-
 def replace_missing_sentinel_with_null(df: pd.DataFrame) -> pd.DataFrame:
     updates = {}
     for col in df.select_dtypes(include=["object", "string", "category"]).columns:
@@ -235,8 +200,9 @@ def drop_course_rows_missing_identifiers(df_course: pd.DataFrame) -> pd.DataFram
     from students' enrollments at *other* institutions -- not wanted here!
 
     The text ``MISSING`` is treated as null via :func:`usable_course_row_mask`.
-    PDP standardization calls this to log transfer rows that lack a prefix
-    or number. Returns ``df_course`` unchanged when every row is already usable.
+    Edvise and PDP course validation both call this before Pandera checks.
+    Returns ``df_course`` unchanged when every row is already usable, or when
+    an identifier column is absent so schema validation can report it.
     """
     if not set(COURSE_IDENTIFIER_COLUMNS).issubset(df_course.columns):
         return df_course
@@ -244,15 +210,18 @@ def drop_course_rows_missing_identifiers(df_course: pd.DataFrame) -> pd.DataFram
     if bool(present_mask.all()):
         return df_course
 
-    # HACK: infer the correct student id col in raw data from the data itself
-    student_id_col = (
-        "student_guid"
-        if "student_guid" in df_course.columns
-        else "study_id"
-        if "study_id" in df_course.columns
-        else "student_id"
+    # PDP files use student_guid / study_id / student_id; Edvise uses learner_id.
+    student_id_col = next(
+        (
+            col
+            for col in (*PDP_STUDENT_ID_COL_CANDIDATES, "learner_id")
+            if col in df_course.columns
+        ),
+        None,
     )
-    students_before = df_course[student_id_col].nunique()
+    students_before = (
+        df_course[student_id_col].nunique() if student_id_col is not None else 0
+    )
 
     drop_mask = ~present_mask
     num_dropped_rows = int(drop_mask.sum())
@@ -262,7 +231,9 @@ def drop_course_rows_missing_identifiers(df_course: pd.DataFrame) -> pd.DataFram
 
     # Keep only rows with both identifiers present
     df_cleaned = df_course.loc[present_mask].reset_index(drop=True)
-    students_after = df_cleaned[student_id_col].nunique()
+    students_after = (
+        df_cleaned[student_id_col].nunique() if student_id_col is not None else 0
+    )
     dropped_students = students_before - students_after
 
     # Log dropped rows

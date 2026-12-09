@@ -8,7 +8,6 @@ from edvise.data_audit.schemas import (
     RawPDPCourseDataSchema,
 )
 from edvise.data_audit.standardizer import ESCourseStandardizer
-from edvise.data_audit.usable_course_row import drop_missing_course_identifiers
 from edvise.synth_generation.pdp import raw_course
 from edvise.utils.data_cleaning import drop_course_rows_missing_identifiers
 
@@ -31,7 +30,7 @@ def _edvise_row(**overrides: object) -> dict[str, object]:
     return row
 
 
-def test_drop_missing_course_identifiers_keeps_present_identifiers() -> None:
+def test_drop_course_rows_missing_identifiers_keeps_present_identifiers() -> None:
     df = pd.DataFrame(
         {
             "course_prefix": ["MATH", "ENG"],
@@ -39,12 +38,12 @@ def test_drop_missing_course_identifiers_keeps_present_identifiers() -> None:
             "grade": ["A", "MISSING"],
         }
     )
-    kept = drop_missing_course_identifiers(df)
+    kept = drop_course_rows_missing_identifiers(df)
     assert kept is df
     assert kept["grade"].tolist() == ["A", "MISSING"]
 
 
-def test_drop_missing_course_identifiers_rejects_null_and_missing_text() -> None:
+def test_drop_course_rows_missing_identifiers_rejects_null_and_missing_text() -> None:
     df = pd.DataFrame(
         {
             "course_prefix": ["MATH", None, "MISSING", " missing ", "ENG", "HIST"],
@@ -61,20 +60,19 @@ def test_drop_missing_course_identifiers_rejects_null_and_missing_text() -> None
         index=[4, 5, 6, 7, 8, 9],
     )
     original_prefix = df["course_prefix"].tolist()
-    kept = drop_missing_course_identifiers(df)
+    kept = drop_course_rows_missing_identifiers(df)
     assert kept["learner_id"].tolist() == ["keep"]
-    assert kept.index.tolist() == [4]
+    assert kept.index.tolist() == [0]
     assert df["course_prefix"].tolist() == original_prefix
 
 
-def test_drop_missing_course_identifiers_rejects_every_row_when_column_missing() -> (
+def test_drop_course_rows_missing_identifiers_leaves_frame_when_column_missing() -> (
     None
 ):
+    """A missing identifier column is left for schema validation to report."""
     df = pd.DataFrame({"course_prefix": ["MATH"], "learner_id": ["s1"]})
-    kept = drop_missing_course_identifiers(df)
-    assert kept.empty
-    assert list(kept.columns) == ["course_prefix", "learner_id"]
-    assert len(df) == 1
+    kept = drop_course_rows_missing_identifiers(df)
+    assert kept is df
 
 
 def test_course_schemas_require_non_null_identifiers() -> None:
