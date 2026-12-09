@@ -21,9 +21,7 @@ def test_classification_threshold_strategy_defaults_to_fixed(training_cls):
     [pdp.TrainingConfig, es.TrainingConfig, legacy.TrainingConfig],
 )
 @pytest.mark.parametrize("strategy", ["fixed", "youden_j"])
-def test_classification_threshold_strategy_accepts_valid_values(
-    training_cls, strategy
-):
+def test_classification_threshold_strategy_accepts_valid_values(training_cls, strategy):
     cfg = training_cls(
         primary_metric="logloss",
         classification_threshold=0.4,

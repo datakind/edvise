@@ -524,10 +524,12 @@ class TrainingTask:
                     if self.cfg.modeling and self.cfg.modeling.training
                     else 0.5
                 )
-                classification_threshold = h2o_utils.get_classification_threshold_from_run(
-                    run_id,
-                    fallback=config_threshold,
-                    client=self.client,
+                classification_threshold = (
+                    h2o_utils.get_classification_threshold_from_run(
+                        run_id,
+                        fallback=config_threshold,
+                        client=self.client,
+                    )
                 )
                 labels, probs = modeling.h2o_ml.inference.predict_h2o(
                     features=df_features_imp,

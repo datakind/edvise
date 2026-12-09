@@ -182,16 +182,13 @@ def select_classification_threshold(
         j = tpr - fpr
         dist_to_half = abs(thr_f - DEFAULT_CLASSIFICATION_THRESHOLD)
         # Maximize J; break ties toward 0.5, then toward lower threshold (more recall).
-        is_better = (
-            j > best_j
-            or (
-                np.isclose(j, best_j)
-                and (
-                    dist_to_half < best_dist_to_half
-                    or (
-                        np.isclose(dist_to_half, best_dist_to_half)
-                        and thr_f < best_threshold
-                    )
+        is_better = j > best_j or (
+            np.isclose(j, best_j)
+            and (
+                dist_to_half < best_dist_to_half
+                or (
+                    np.isclose(dist_to_half, best_dist_to_half)
+                    and thr_f < best_threshold
                 )
             )
         )

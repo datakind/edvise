@@ -103,9 +103,7 @@ def register_metric_sections(card, registry):
                 strategy = params.get("classification_threshold_strategy")
                 if "classification_threshold_youden_j" in params:
                     youden_j = float(params["classification_threshold_youden_j"])
-                selection_split = params.get(
-                    "classification_threshold_selection_split"
-                )
+                selection_split = params.get("classification_threshold_selection_split")
         except Exception:
             pass
 
@@ -118,9 +116,7 @@ def register_metric_sections(card, registry):
             else:
                 threshold = 0.5
         if strategy is None and training is not None:
-            strategy = getattr(
-                training, "classification_threshold_strategy", "fixed"
-            )
+            strategy = getattr(training, "classification_threshold_strategy", "fixed")
 
         # Format using existing model-card threshold formatter
         threshold_display = card.format.format_threshold(threshold)
