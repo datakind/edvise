@@ -354,29 +354,15 @@ class ModelInferenceTask:
         config_threshold = (
             self.cfg.modeling.training.classification_threshold
             if self.cfg.modeling and self.cfg.modeling.training
-            else 0.5
+            else modeling.h2o_ml.utils.DEFAULT_CLASSIFICATION_THRESHOLD
         )
-        classification_threshold = float(config_threshold)
-        try:
-            client = MlflowClient()
-            run = client.get_run(self.model_run_id)
-            if "classification_threshold" in run.data.params:
-                classification_threshold = float(
-                    run.data.params["classification_threshold"]
-                )
-                logging.info(
-                    "Using threshold from MLflow run: %s", classification_threshold
-                )
-            else:
-                logging.info(
-                    "Using threshold from config: %s", classification_threshold
-                )
-        except Exception as e:
-            logging.warning(
-                "Could not get threshold from MLflow run, using config/default %s: %s",
-                classification_threshold,
-                e,
+        classification_threshold = (
+            modeling.h2o_ml.utils.get_classification_threshold_from_run(
+                self.model_run_id,
+                fallback=config_threshold,
             )
+        )
+        logging.info("Using classification threshold: %s", classification_threshold)
 
         pred_cfg = PredConfig(
             model_run_id=self.model_run_id,

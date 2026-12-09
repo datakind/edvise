@@ -120,27 +120,6 @@ class TrainingParams(t.TypedDict, total=False):
     classification_threshold_strategy: str
 
 
-def _classification_threshold_from_run(
-    run_id: str,
-    *,
-    fallback: float = 0.5,
-    client: t.Optional[MlflowClient] = None,
-) -> float:
-    """Read the resolved classification_threshold logged on an MLflow run."""
-    mlflow_client = client or MlflowClient()
-    try:
-        run = mlflow_client.get_run(run_id)
-        if "classification_threshold" in run.data.params:
-            return float(run.data.params["classification_threshold"])
-    except Exception as exc:
-        logging.warning(
-            "Could not read classification_threshold from MLflow run %s: %s",
-            run_id,
-            exc,
-        )
-    return float(fallback)
-
-
 class TrainingTask:
     """Performs feature selection and training the model for the pipeline."""
 
@@ -545,7 +524,7 @@ class TrainingTask:
                     if self.cfg.modeling and self.cfg.modeling.training
                     else 0.5
                 )
-                classification_threshold = _classification_threshold_from_run(
+                classification_threshold = h2o_utils.get_classification_threshold_from_run(
                     run_id,
                     fallback=config_threshold,
                     client=self.client,
@@ -599,9 +578,9 @@ class TrainingTask:
         config_threshold = (
             self.cfg.modeling.training.classification_threshold
             if self.cfg.modeling and self.cfg.modeling.training
-            else 0.5
+            else h2o_utils.DEFAULT_CLASSIFICATION_THRESHOLD
         )
-        resolved_threshold = _classification_threshold_from_run(
+        resolved_threshold = h2o_utils.get_classification_threshold_from_run(
             top_run_id,
             fallback=config_threshold,
             client=self.client,
@@ -611,19 +590,7 @@ class TrainingTask:
             run_id=top_run_id,
             experiment_id=experiment_id,
             extra_save_paths=extra_save_paths,
-        )
-        # Persist the selected run's resolved cutoff so silver-volume config
-        # consumers (inference fallback, API heatmap) match training/eval.
-        edvise_utils.update_config.update_save_confirm_fields(
-            config_path=self.args.config_file_path,
-            updates={
-                (
-                    "modeling",
-                    "training",
-                    "classification_threshold",
-                ): resolved_threshold,
-            },
-            extra_save_paths=extra_save_paths,
+            classification_threshold=resolved_threshold,
         )
 
         # create parameter for updated config post model-selection
@@ -684,7 +651,7 @@ class TrainingTask:
             if self.cfg.modeling and self.cfg.modeling.training
             else 0.5
         )
-        classification_threshold = _classification_threshold_from_run(
+        classification_threshold = h2o_utils.get_classification_threshold_from_run(
             model_cfg.run_id,
             fallback=config_threshold,
             client=self.client,

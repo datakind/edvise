@@ -122,23 +122,25 @@ def register_metric_sections(card, registry):
                 training, "classification_threshold_strategy", "fixed"
             )
 
-        # Format without long floats when possible
-        threshold_display = (
-            f"{threshold:g}" if isinstance(threshold, float) else str(threshold)
-        )
+        # Format using existing model-card threshold formatter
+        threshold_display = card.format.format_threshold(threshold)
 
         selection_note = ""
         if strategy == "youden_j":
+            from edvise.modeling.h2o_ml.utils import (
+                CLASSIFICATION_THRESHOLD_GRID_STEP,
+            )
+
             split_txt = selection_split or "validate"
             j_txt = (
-                f" (Youden's J={youden_j:g})"
+                f" (Youden's J={card.format.format_threshold(youden_j)})"
                 if isinstance(youden_j, float)
                 else ""
             )
             selection_note = (
                 f"{card.format.indent_level(2)}- This cutoff was selected automatically "
                 f"on the {split_txt} split by maximizing Youden's J (TPR - FPR)"
-                f"{j_txt}, searching multiples of 0.05.\n"
+                f"{j_txt}, searching multiples of {CLASSIFICATION_THRESHOLD_GRID_STEP}.\n"
             )
 
         threshold_note = (

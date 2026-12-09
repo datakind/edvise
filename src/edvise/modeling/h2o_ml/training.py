@@ -49,11 +49,21 @@ def run_h2o_automl_classification(
     sample_weight_col = str(kwargs.pop("sample_weight_col", "sample_weight"))
     pos_label = bool(kwargs.pop("pos_label", True))
     calibrate = bool(kwargs.pop("calibrate_underpred", False))
-    classification_threshold = float(str(kwargs.pop("classification_threshold", 0.5)))
+    classification_threshold = float(
+        str(
+            kwargs.pop(
+                "classification_threshold",
+                utils.DEFAULT_CLASSIFICATION_THRESHOLD,
+            )
+        )
+    )
     classification_threshold_strategy = str(
         kwargs.pop("classification_threshold_strategy", "fixed")
     )
-    if classification_threshold_strategy not in {"fixed", "youden_j"}:
+    if (
+        classification_threshold_strategy
+        not in utils.VALID_CLASSIFICATION_THRESHOLD_STRATEGIES
+    ):
         raise ValueError(
             "classification_threshold_strategy must be 'fixed' or 'youden_j'; "
             f"got {classification_threshold_strategy!r}"

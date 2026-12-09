@@ -28,15 +28,18 @@ from h2o.frame import H2OFrame
 from h2o.two_dim_table import H2OTwoDimTable
 from h2o.estimators.estimator_base import H2OEstimator
 
-
-from . import evaluation
-from . import imputation
-from . import calibration
-
 LOGGER = logging.getLogger(__name__)
 
 
 PosLabelType = t.Union[bool, str]
+ClassificationThresholdStrategy = t.Literal["fixed", "youden_j"]
+VALID_CLASSIFICATION_THRESHOLD_STRATEGIES = frozenset({"fixed", "youden_j"})
+DEFAULT_CLASSIFICATION_THRESHOLD = 0.5
+CLASSIFICATION_THRESHOLD_GRID_STEP = 0.05
+
+from . import evaluation  # noqa: E402
+from . import imputation  # noqa: E402
+from . import calibration  # noqa: E402
 
 # Algorithms expected to export a MOJO. Inference scores model.h2o on the
 # H2O cluster; the MOJO and its genmodel jar are logged as version-independent
@@ -45,6 +48,29 @@ MOJO_EXPORT_ALGOS = frozenset({"gbm", "drf", "xgboost", "xrt"})
 
 MOJO_FILENAME = "model.zip"
 GENMODEL_JAR_FILENAME = "h2o-genmodel.jar"
+
+
+def get_classification_threshold_from_run(
+    run_id: str,
+    *,
+    fallback: float = DEFAULT_CLASSIFICATION_THRESHOLD,
+    client: t.Optional[MlflowClient] = None,
+) -> float:
+    """Read the resolved ``classification_threshold`` logged on an MLflow run."""
+    mlflow_client = client or MlflowClient()
+    try:
+        run = mlflow_client.get_run(run_id)
+        if "classification_threshold" in run.data.params:
+            return float(run.data.params["classification_threshold"])
+    except Exception as exc:
+        LOGGER.warning(
+            "Could not read classification_threshold from MLflow run %s, "
+            "using fallback %s: %s",
+            run_id,
+            fallback,
+            exc,
+        )
+    return float(fallback)
 
 
 def safe_h2o_init(base_port: int = 54321, mem_per_cluster: str = "4G") -> None:

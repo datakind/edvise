@@ -37,7 +37,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 PosLabelType = t.Union[bool, str]
-ClassificationThresholdStrategy = t.Literal["fixed", "youden_j"]
+ClassificationThresholdStrategy = utils.ClassificationThresholdStrategy
 
 H2O_FRAMEWORK_DISPLAY_NAMES = {
     "GBM": "Boosted Decision Trees (GBM)",
@@ -47,8 +47,8 @@ H2O_FRAMEWORK_DISPLAY_NAMES = {
     "GLM": "Linear Model (GLM)",
 }
 
-# Stakeholder-friendly grid used for both fixed config validation and Youden-J search.
-CLASSIFICATION_THRESHOLD_GRID_STEP = 0.05
+CLASSIFICATION_THRESHOLD_GRID_STEP = utils.CLASSIFICATION_THRESHOLD_GRID_STEP
+DEFAULT_CLASSIFICATION_THRESHOLD = utils.DEFAULT_CLASSIFICATION_THRESHOLD
 
 
 @dataclass(frozen=True)
@@ -75,21 +75,18 @@ def _tpr_fpr_at_threshold(
     y_prob = np.asarray(y_prob).astype(float).ravel()
     y_pred = (y_prob >= threshold).astype(int)
 
-    if sample_weight is None:
-        w = np.ones(len(y_true_bin), dtype=float)
-    else:
-        w = np.asarray(sample_weight, dtype=float).ravel()
+    w: t.Optional[np.ndarray] = None
+    if sample_weight is not None:
+        w = np.nan_to_num(np.asarray(sample_weight, dtype=float).ravel(), nan=0.0)
         if len(w) != len(y_true_bin):
             raise ValueError("sample_weight must match y_true_bin length")
-        w = np.nan_to_num(w, nan=0.0)
 
-    tp = float(np.sum(w[(y_pred == 1) & (y_true_bin == 1)]))
-    fn = float(np.sum(w[(y_pred == 0) & (y_true_bin == 1)]))
-    fp = float(np.sum(w[(y_pred == 1) & (y_true_bin == 0)]))
-    tn = float(np.sum(w[(y_pred == 0) & (y_true_bin == 0)]))
+    tn, fp, fn, tp = confusion_matrix(
+        y_true_bin, y_pred, labels=[0, 1], sample_weight=w
+    ).ravel()
 
-    tpr = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-    fpr = fp / (fp + tn) if (fp + tn) > 0 else 0.0
+    tpr = float(tp / (tp + fn)) if (tp + fn) > 0 else 0.0
+    fpr = float(fp / (fp + tn)) if (fp + tn) > 0 else 0.0
     return tpr, fpr
 
 
@@ -117,7 +114,7 @@ def select_classification_threshold(
             strategy="fixed",
         )
 
-    if strategy != "youden_j":
+    if strategy not in utils.VALID_CLASSIFICATION_THRESHOLD_STRATEGIES:
         raise ValueError(
             f"Unknown classification_threshold_strategy={strategy!r}; "
             "expected 'fixed' or 'youden_j'"
@@ -183,7 +180,7 @@ def select_classification_threshold(
             y_true_bin, y_prob, thr_f, sample_weight=sample_weight
         )
         j = tpr - fpr
-        dist_to_half = abs(thr_f - 0.5)
+        dist_to_half = abs(thr_f - DEFAULT_CLASSIFICATION_THRESHOLD)
         # Maximize J; break ties toward 0.5, then toward lower threshold (more recall).
         is_better = (
             j > best_j
