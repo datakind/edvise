@@ -380,6 +380,10 @@ class TrainingTask:
         # Keep-scores and select-by-shuffling are fit on the training split only.
         selection_params["target_col"] = self.cfg.target_col
         selection_params["random_state"] = self.cfg.random_state
+        preprocessing = self.cfg.preprocessing
+        selection_params["checkpoint"] = (
+            preprocessing.checkpoint if preprocessing is not None else None
+        )
 
         # NOTE: keeping autolog disabled feature selection onwards
         # otherwise, autolog will freak out during FS and

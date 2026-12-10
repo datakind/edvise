@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from edvise.dataio.read import read_features_table
+from edvise.feature_generation.course import course_grade_categories
 from edvise.model_prep.cleanup_features import (
     BaseCleanup,
     ESCleanup,
@@ -9,10 +10,12 @@ from edvise.model_prep.cleanup_features import (
 )
 from edvise.model_prep.target_associations import feature_family
 from edvise.modeling.feature_families import FEATURE_FAMILIES, quota_family
+from edvise.modeling.inference import is_feature_defined_in_table
 
 
 def test_quota_families_match_the_coverage_buckets() -> None:
-    assert len(FEATURE_FAMILIES["grades"]) == 38
+    # Three representations of each course_grade() label, plus the numeric and GPA columns.
+    assert len(FEATURE_FAMILIES["grades"]) == 5 + 3 * len(course_grade_categories())
     assert len(FEATURE_FAMILIES["credits"]) == 23
     assert len(FEATURE_FAMILIES["course_success"]) == 16
     assert len(FEATURE_FAMILIES["grade_variability"]) == 2
@@ -74,6 +77,15 @@ def test_quota_columns_are_defined_in_the_features_table() -> None:
         column
         for columns in FEATURE_FAMILIES.values()
         for column in columns
-        if column not in table
+        if not is_feature_defined_in_table(column, table)
     ]
     assert missing == []
+
+
+def test_grade_quota_includes_every_course_grade_category() -> None:
+    grades = set(FEATURE_FAMILIES["grades"])
+    for token in course_grade_categories():
+        suffix = token.lower()
+        assert f"num_courses_course_grade_{suffix}" in grades
+        assert f"frac_courses_course_grade_{suffix}" in grades
+        assert f"cumfrac_num_courses_course_grade_{suffix}" in grades

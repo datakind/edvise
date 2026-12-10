@@ -40,6 +40,7 @@ def select_features(
     collinear_threshold: t.Optional[float] = 10.0,
     target_col: str | None = None,
     random_state: int | None = 0,
+    checkpoint: object | None = None,
 ) -> pd.DataFrame:
     """
     Select features by dropping incomplete, near-constant, and identical
@@ -69,6 +70,8 @@ def select_features(
         target_col: Binary target used for keep-scores and shuffling.
             When missing, those steps are skipped.
         random_state: Seed for mutual information and the shuffling model.
+        checkpoint: Checkpoint config. On a first-term checkpoint, cumulative
+            columns are left out and are not restored by a family quota.
 
     Returns:
         df with non_feature_cols, force_include_cols, and any other columns selected
@@ -76,12 +79,27 @@ def select_features(
     """
     LOGGER.info("selecting features ...")
     non_feature_cols = [c for c in (non_feature_cols or []) if c in df.columns]
-    force_include_cols = force_include_cols or []
+    force_include_cols = list(force_include_cols or [])
+    blocked = set(_first_term_cumulative_columns(df, checkpoint))
+    if blocked:
+        LOGGER.info(
+            "first-term checkpoint; dropping %s cumulative features", len(blocked)
+        )
+        forced_cumulative = [col for col in force_include_cols if col in blocked]
+        if forced_cumulative:
+            LOGGER.warning(
+                "first-term checkpoint; ignoring force-include of cumulative features: %s",
+                forced_cumulative,
+            )
+            force_include_cols = [
+                col for col in force_include_cols if col not in blocked
+            ]
+    excluded = set(non_feature_cols) | blocked
     seed = 0 if random_state is None else random_state
     aucs, mis, corrs = _keep_metric_series(
         df,
         target_col=target_col,
-        exclude=set(non_feature_cols),
+        exclude=excluded,
         random_state=seed,
     )
     if incomplete_threshold > MAX_INCOMPLETE_THRESHOLD:
@@ -99,7 +117,9 @@ def select_features(
             "low_variance_threshold=%s is deprecated and ignored",
             low_variance_threshold,
         )
-    eligible = df.drop(columns=non_feature_cols + force_include_cols)
+    eligible = df.drop(
+        columns=list(dict.fromkeys([*non_feature_cols, *force_include_cols, *blocked]))
+    )
     # Mostly-null columns are ineligible for the family quota. The quota must
     # not put back a column this step already removed.
     mostly_null = incomplete_feature_names(eligible, threshold=incomplete_threshold)
@@ -131,7 +151,7 @@ def select_features(
             force_include_cols=force_include_cols,
             random_state=seed,
         )
-    feature_cols = [col for col in df.columns if col not in set(non_feature_cols)]
+    feature_cols = [col for col in df.columns if col not in excluded]
     scored = {
         "candidate_cols": feature_cols,
         "force_include_cols": force_include_cols,
@@ -157,6 +177,20 @@ def select_features(
 
 def _columns_in_order(df: pd.DataFrame, names: Collection[str]) -> pd.DataFrame:
     return df.loc[:, [col for col in df.columns if col in names]]
+
+
+def _first_term_cumulative_columns(
+    df: pd.DataFrame, checkpoint: object | None
+) -> list[str]:
+    """Cumulative columns to withhold when ``checkpoint`` is the first term."""
+    if checkpoint is None:
+        return []
+    from edvise.model_prep.cleanup_features import is_first_term_checkpoint
+    from edvise.model_prep.target_associations import is_cumulative_feature
+
+    if not is_first_term_checkpoint(checkpoint):
+        return []
+    return [column for column in df.columns if is_cumulative_feature(column)]
 
 
 def _bound_scores(

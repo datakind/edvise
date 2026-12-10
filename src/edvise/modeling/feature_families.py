@@ -21,22 +21,40 @@ checkpoint term — are left out.
 
 from __future__ import annotations
 
-_GRADE_TOKENS = ("a", "b", "c", "d", "f", "p", "w", "i", "m", "other", "audit")
+from edvise.feature_generation.course import course_grade_categories
+
+# One survivor keeps the bucket represented. The max keeps one bucket from
+# filling the model and crowding out the others.
+QUOTA_MIN = 1
+QUOTA_MAX = 3
+
+_GRADE_TOKENS = tuple(sorted(code.lower() for code in course_grade_categories()))
 _LEVEL_TOKENS = ("0", "0_1", "1", "2", "3", "4", "5", "6", "7", "8", "9")
 _YEARS = (1, 2, 3, 4)
+_GRADE_PREFIXES = (
+    "frac_courses_course_grade_",
+    "num_courses_course_grade_",
+    "cumfrac_num_courses_course_grade_",
+)
+_LEVEL_PREFIXES = (
+    "frac_courses_course_level_",
+    "num_courses_course_level_",
+    "cumfrac_num_courses_course_level_",
+)
+_TERM_DIFF_SUFFIXES = (
+    "_diff_prev_term",
+    "_diff_term_1_to_term_2",
+    "_diff_term_2_to_term_3",
+    "_diff_term_3_to_term_4",
+)
 
 
-def _prefixed(prefix: str, tokens: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(f"{prefix}{token}" for token in tokens)
+def _prefixed(prefixes: tuple[str, ...], tokens: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(f"{prefix}{token}" for prefix in prefixes for token in tokens)
 
 
 def _term_diffs(stem: str) -> tuple[str, ...]:
-    return (
-        f"{stem}_diff_prev_term",
-        f"{stem}_diff_term_1_to_term_2",
-        f"{stem}_diff_term_2_to_term_3",
-        f"{stem}_diff_term_3_to_term_4",
-    )
+    return tuple(f"{stem}{suffix}" for suffix in _TERM_DIFF_SUFFIXES)
 
 
 def _year_cols(template: str) -> tuple[str, ...]:
@@ -47,9 +65,7 @@ _GRADES = (
     "course_grade_numeric_mean",
     "cummean_course_grade_numeric_mean",
     "cummin_course_grade_numeric_mean",
-    *_prefixed("frac_courses_course_grade_", _GRADE_TOKENS),
-    *_prefixed("num_courses_course_grade_", _GRADE_TOKENS),
-    *_prefixed("cumfrac_num_courses_course_grade_", _GRADE_TOKENS),
+    *_prefixed(_GRADE_PREFIXES, _GRADE_TOKENS),
     # PDP snapshots. Absent on ES, so the quota does not try to restore them.
     "gpa_group_term_1",
     "gpa_group_year_1",
@@ -102,9 +118,7 @@ _COURSE_LEVEL = (
     "cummean_course_level_mean",
     "cummin_course_level_mean",
     "cumstd_course_level_mean",
-    *_prefixed("frac_courses_course_level_", _LEVEL_TOKENS),
-    *_prefixed("num_courses_course_level_", _LEVEL_TOKENS),
-    *_prefixed("cumfrac_num_courses_course_level_", _LEVEL_TOKENS),
+    *_prefixed(_LEVEL_PREFIXES, _LEVEL_TOKENS),
 )
 
 _MOMENTUM = (
@@ -161,11 +175,6 @@ _ENROLLMENT = (
     "num_courses_enrolled_at_other_institution_s_y",
     "cumfrac_num_courses_enrolled_at_other_institution_s_y",
 )
-
-# One survivor keeps the bucket represented. The max keeps one bucket from
-# filling the model and crowding out the others.
-QUOTA_MIN = 1
-QUOTA_MAX = 3
 
 FEATURE_FAMILIES: dict[str, tuple[str, ...]] = {
     "grades": _GRADES,

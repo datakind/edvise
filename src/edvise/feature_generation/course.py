@@ -8,6 +8,8 @@ import numpy as np
 
 from edvise.data_audit.default_grade_map import (
     INCOMPLETE_GRADE_CODES,
+    LETTER_GPA_GRADE_CODES,
+    NON_GPA_STATUS_GRADE_CODES,
     NON_NUMERIC_GRADE_CODES,
     NON_PASS_FAIL_GRADE_CODES,
 )
@@ -21,6 +23,10 @@ from .column_names import (
 LOGGER = logging.getLogger(__name__)
 
 GradeSemantics = t.Literal["pdp", "es"]
+# GPA bins in course_grade(). [0, 0.7) F, [0.7, 1.7) D, [1.7, 2.7) C, [2.7, 3.7) B, [3.7, 4.0] A.
+COURSE_GRADE_LETTER_BINS: tuple[str, ...] = ("F", "D", "C", "B", "A")
+# course_grade() renames these before they become dummy columns.
+_COURSE_GRADE_STATUS_RENAMES = {"AU": "AUDIT", "O": "OTHER"}
 
 
 def add_features(
@@ -180,6 +186,20 @@ def course_grade_numeric(df: pd.DataFrame, *, col: str = "grade") -> pd.Series:
     return pd.to_numeric(masked, errors="coerce").astype("Float32")
 
 
+def course_grade_categories() -> frozenset[str]:
+    """Labels :func:`course_grade` can return for PDP or ES.
+
+    Letter grades stay as stored, including plus and minus. Numeric GPA values
+    become :data:`COURSE_GRADE_LETTER_BINS`. ``AU`` and ``O`` are renamed to
+    ``AUDIT`` and ``OTHER``. PDP also renames a raw ``A`` to ``AUDIT``.
+    """
+    status = {
+        _COURSE_GRADE_STATUS_RENAMES.get(code, code)
+        for code in NON_GPA_STATUS_GRADE_CODES
+    }
+    return frozenset(COURSE_GRADE_LETTER_BINS) | set(LETTER_GPA_GRADE_CODES) | status
+
+
 def course_grade(
     df: pd.DataFrame,
     *,
@@ -193,19 +213,17 @@ def course_grade(
     # PDP uses "A" for audit; ES schools map letters to GPA at data audit instead.
     if grade_semantics == "pdp":
         non_numeric_grades = non_numeric_grades.replace("A", value="AUDIT")
-    non_numeric_grades = (
-        non_numeric_grades.replace("AU", value="AUDIT")
-        # similarly, "O" looks like "0", so let's replace with "OTHER" for clarity
-        .replace("O", value="OTHER")
-        .astype("string")
-    )
+    # "O" looks like "0", so course_grade_categories() and this replace share AUDIT/OTHER.
+    non_numeric_grades = non_numeric_grades.replace(
+        _COURSE_GRADE_STATUS_RENAMES
+    ).astype("string")
     letter_grades = pd.cut(
         df[grade_num_col],
         # pandas' binning args here are bad if you want (standard!) left-inclusive bins
         # and *labels* for those bins; despite appearances, binning is like so:
         # [0, 0.7) => F, [0.7, 1.7) => D, [1.7, 2.7) => C, [2.7, 3.7) => B, [3.7, 4.0] => A
         bins=[0.0, 0.69, 1.69, 2.69, 3.69, 4.01],
-        labels=["F", "D", "C", "B", "A"],
+        labels=list(COURSE_GRADE_LETTER_BINS),
         right=True,
         include_lowest=True,
     ).astype("string")

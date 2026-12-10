@@ -7,7 +7,9 @@ the feature-engine selector.
 
 from __future__ import annotations
 
+import importlib.metadata
 import logging
+import re
 import typing as t
 from collections.abc import Collection
 
@@ -17,9 +19,8 @@ import sklearn.impute
 
 LOGGER = logging.getLogger(__name__)
 
-# Pinned with pyproject.toml. Both selectors below record features_to_drop_.
-FEATURE_ENGINE_VERSION = "1.9.4"
 PERFORMANCE_SCORING = "roc_auc"
+_FEATURE_ENGINE_PIN = re.compile(r"^feature-engine==([^;\s]+)")
 PERFORMANCE_CV = 3
 _BOOL = ("boolean", "bool")
 
@@ -42,14 +43,25 @@ def selection_estimator(random_state: int) -> t.Any:
     )
 
 
+def _pinned_feature_engine_version() -> str:
+    """Exact ``feature-engine`` pin declared on the installed edvise package.
+
+    The pin lives in ``pyproject.toml`` and is published in the package metadata.
+    """
+    for requirement in importlib.metadata.requires("edvise") or ():
+        if match := _FEATURE_ENGINE_PIN.match(requirement):
+            return match.group(1)
+    raise RuntimeError("edvise dependencies do not pin feature-engine with ==")
+
+
 def require_feature_engine() -> None:
     import feature_engine
 
+    required = _pinned_feature_engine_version()
     found = feature_engine.__version__
-    if found != FEATURE_ENGINE_VERSION:
+    if found != required:
         raise RuntimeError(
-            "feature selection requires feature-engine "
-            f"{FEATURE_ENGINE_VERSION}, found {found}"
+            f"feature selection requires feature-engine {required}, found {found}"
         )
 
 

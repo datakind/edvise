@@ -599,3 +599,95 @@ def test_shuffling_uses_an_absolute_auc_floor(monkeypatch):
     assert captured["threshold"] == fs.SHUFFLE_AUC_DROP_MIN
     assert "frac_courses_passed" in returned.columns
     assert "flat" not in returned.columns
+
+
+def _checkpoint(type_: str, n: int | None = None) -> object:
+    return type("Checkpoint", (), {"type_": type_, "n": n})()
+
+
+def _cumulative_frame() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "target": [0, 1, 0, 1, 0, 1],
+            "cumsum_num_credits_earned": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            "frac_courses_passed": [0.1, 0.2, 0.3, 0.8, 0.9, 1.0],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("type_", "n"),
+    [("first", None), ("first_within_cohort", None), ("nth", 0)],
+)
+def test_first_term_checkpoint_drops_cumulative_features(type_: str, n: int | None):
+    selected = fs.select_features(
+        _cumulative_frame(),
+        non_feature_cols=["target"],
+        force_include_cols=["cumsum_num_credits_earned"],
+        target_col="target",
+        collinear_threshold=None,
+        checkpoint=_checkpoint(type_, n),
+    )
+    assert "cumsum_num_credits_earned" not in selected.columns
+    assert "frac_courses_passed" in selected.columns
+    assert "target" in selected.columns
+
+
+@pytest.mark.parametrize(
+    ("checkpoint",),
+    [
+        (None,),
+        (_checkpoint("nth", 1),),
+        (_checkpoint("first_at_num_credits_earned"),),
+    ],
+)
+def test_later_checkpoint_keeps_cumulative_features(checkpoint: object | None):
+    selected = fs.select_features(
+        _cumulative_frame(),
+        non_feature_cols=["target"],
+        target_col="target",
+        collinear_threshold=None,
+        checkpoint=checkpoint,
+    )
+    assert "cumsum_num_credits_earned" in selected.columns
+    assert "frac_courses_passed" in selected.columns
+
+
+def _stronger_cumulative_frame() -> pd.DataFrame:
+    """Term credits are unrelated to the target. The running total tracks it."""
+    return pd.DataFrame(
+        {
+            "target": [0, 0, 0, 1, 1, 1],
+            "num_credits_earned": [3.0, 6.0, 3.0, 6.0, 3.0, 6.0],
+            "cumsum_num_credits_earned": [1.0, 2.0, 3.0, 10.0, 11.0, 12.0],
+            "cumfrac_terms_enrolled": [1.0, 0.5, 1.0, 0.5, 1.0, 0.5],
+            "frac_courses_passed": [0.2, 0.4, 0.3, 0.8, 0.9, 0.7],
+        }
+    )
+
+
+def test_first_term_drops_cumulative_features_even_when_they_score_higher():
+    selected = fs.select_features(
+        _stronger_cumulative_frame(),
+        non_feature_cols=["target"],
+        target_col="target",
+        collinear_threshold=None,
+        checkpoint=_checkpoint("first_within_cohort"),
+    )
+    assert "cumsum_num_credits_earned" not in selected.columns
+    assert "cumfrac_terms_enrolled" not in selected.columns
+    assert "num_credits_earned" in selected.columns
+    assert "frac_courses_passed" in selected.columns
+
+
+def test_later_checkpoint_keeps_the_stronger_cumulative_credit_column():
+    selected = fs.select_features(
+        _stronger_cumulative_frame(),
+        non_feature_cols=["target"],
+        target_col="target",
+        collinear_threshold=None,
+        checkpoint=_checkpoint("nth", 1),
+    )
+    assert "cumsum_num_credits_earned" in selected.columns
+    assert "num_credits_earned" not in selected.columns
+    assert "cumfrac_terms_enrolled" in selected.columns

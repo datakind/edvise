@@ -1,11 +1,13 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from edvise.model_prep.target_associations import (
     compute_mutual_infos,
     compute_spearman_corrs,
     compute_univariate_aucs,
     feature_family,
+    is_cumulative_feature,
     suggest_force_include_cols,
 )
 
@@ -15,6 +17,39 @@ def test_feature_family_collapses_frac_num_cum_prefixes() -> None:
     assert feature_family("num_courses_course_grade_f") == "course_grade_f"
     assert feature_family("cumfrac_num_courses_course_grade_f") == "course_grade_f"
     assert feature_family("cummin_num_credits_earned") == "credits_earned"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "cumsum_num_credits_earned",
+        "cummin_num_credits_attempted",
+        "cummean_num_credits_earned",
+        "cummax_in_12_creds_took_course_id_psy_101",
+        "cumstd_course_grade_numeric_mean",
+        "cumnum_terms_enrolled",
+        "cumcount_term_id",
+        "cumfrac_terms_enrolled",
+        "cumfrac_num_courses_course_grade_a",
+    ],
+)
+def test_is_cumulative_feature(name: str) -> None:
+    assert is_cumulative_feature(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "num_credits_earned",
+        "frac_credits_earned",
+        "frac_credits_earned_year_1",
+        "took_course_id_psy_101",
+        "num_credits_earned_diff_prev_term",
+        "course_grade_numeric_mean",
+    ],
+)
+def test_is_cumulative_feature_rejects_term_columns(name: str) -> None:
+    assert not is_cumulative_feature(name)
 
 
 def test_univariate_auc_and_suggest_prefer_discriminative_feature() -> None:

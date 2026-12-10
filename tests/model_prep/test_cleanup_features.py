@@ -5,6 +5,7 @@ from edvise.model_prep.cleanup_features import (
     _FIRST_TERM_SNAPSHOTS,
     PDPCleanup,
     extra_snapshot_drop_cols,
+    is_first_term_checkpoint,
 )
 
 
@@ -23,6 +24,7 @@ def _cfg(type_: str | None, n: int | None = None, exclude_non_core: bool = True)
     ("type_", "n", "exclude_non_core", "expected"),
     [
         ("first_within_cohort", None, True, list(_FIRST_TERM_SNAPSHOTS)),
+        ("first", None, True, list(_FIRST_TERM_SNAPSHOTS)),
         ("nth", 0, True, list(_FIRST_TERM_SNAPSHOTS)),
         ("nth", 1, True, ["program_of_study_year_1"]),
         ("nth", 1, False, []),
@@ -39,6 +41,33 @@ def test_extra_snapshot_drop_cols(
 
 def test_extra_snapshot_drop_cols_without_config() -> None:
     assert extra_snapshot_drop_cols(None) == []
+
+
+@pytest.mark.parametrize(
+    ("type_", "n", "expected"),
+    [
+        ("first", None, True),
+        ("first_student_terms", None, True),
+        ("first_within_cohort", None, True),
+        ("first_student_terms_within_cohort", None, True),
+        ("nth", 0, True),
+        ("nth", 1, False),
+        ("nth", 3, False),
+        ("first_at_num_credits_earned", None, False),
+        (None, None, False),
+    ],
+)
+def test_is_first_term_checkpoint(
+    type_: str | None, n: int | None, expected: bool
+) -> None:
+    checkpoint = (
+        None if type_ is None else type("Checkpoint", (), {"type_": type_, "n": n})()
+    )
+    assert is_first_term_checkpoint(checkpoint) is expected
+
+
+def test_is_first_term_checkpoint_without_checkpoint() -> None:
+    assert is_first_term_checkpoint(None) is False
 
 
 def _snapshot_df() -> pd.DataFrame:
