@@ -559,14 +559,20 @@ def resolve_sst_institutions(
     return resolved
 
 
-def log_section(logger: logging.Logger, title: str, lines: Sequence[str]) -> None:
+def log_section(
+    logger: logging.Logger,
+    title: str,
+    lines: Sequence[str],
+    *,
+    level: int = logging.INFO,
+) -> None:
     """Emit a short operator-facing section (title + indented detail lines)."""
-    logger.info("%s (%s)", title, len(lines))
+    logger.log(level, "%s (%s)", title, len(lines))
     if not lines:
-        logger.info("  (none)")
+        logger.log(level, "  (none)")
         return
     for line in lines:
-        logger.info("  %s", line)
+        logger.log(level, "  %s", line)
 
 
 def backfill_plan_institution_identity(
