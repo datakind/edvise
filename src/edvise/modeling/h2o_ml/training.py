@@ -49,7 +49,25 @@ def run_h2o_automl_classification(
     sample_weight_col = str(kwargs.pop("sample_weight_col", "sample_weight"))
     pos_label = bool(kwargs.pop("pos_label", True))
     calibrate = bool(kwargs.pop("calibrate_underpred", False))
-    classification_threshold = float(str(kwargs.pop("classification_threshold", 0.5)))
+    classification_threshold = float(
+        str(
+            kwargs.pop(
+                "classification_threshold",
+                utils.DEFAULT_CLASSIFICATION_THRESHOLD,
+            )
+        )
+    )
+    classification_threshold_strategy = str(
+        kwargs.pop("classification_threshold_strategy", "fixed")
+    )
+    if (
+        classification_threshold_strategy
+        not in utils.VALID_CLASSIFICATION_THRESHOLD_STRATEGIES
+    ):
+        raise ValueError(
+            "classification_threshold_strategy must be 'fixed' or 'youden_j'; "
+            f"got {classification_threshold_strategy!r}"
+        )
     target_name = str(kwargs.pop("target_name", ""))
     checkpoint_name = str(kwargs.pop("checkpoint_name", ""))
     workspace_path = str(kwargs.pop("workspace_path", ""))
@@ -194,6 +212,10 @@ def run_h2o_automl_classification(
         sample_weight_col=sample_weight_col,
         pos_label=pos_label,
         classification_threshold=classification_threshold,
+        classification_threshold_strategy=t.cast(
+            t.Literal["fixed", "youden_j"],
+            classification_threshold_strategy,
+        ),
         # Persist pre-imputation modeling data so prediction / SHAP reload has
         # the same columns the sklearn imputer was fit on.
         full_dataset_df=df,

@@ -67,6 +67,8 @@ collinear_threshold = 10.0
 primary_metric = "logloss"
 timeout_minutes = 10
 classification_threshold = 0.5
+# fixed = use classification_threshold; youden_j = pick validation cutoff maximizing TPR-FPR
+classification_threshold_strategy = "fixed"
 # exclude_frameworks = ["xgboost", "lightgbm"]
 # exclude_cols = []
 

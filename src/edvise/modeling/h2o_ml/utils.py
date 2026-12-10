@@ -28,15 +28,18 @@ from h2o.frame import H2OFrame
 from h2o.two_dim_table import H2OTwoDimTable
 from h2o.estimators.estimator_base import H2OEstimator
 
-
-from . import evaluation
-from . import imputation
-from . import calibration
-
 LOGGER = logging.getLogger(__name__)
 
 
 PosLabelType = t.Union[bool, str]
+ClassificationThresholdStrategy = t.Literal["fixed", "youden_j"]
+VALID_CLASSIFICATION_THRESHOLD_STRATEGIES = frozenset({"fixed", "youden_j"})
+DEFAULT_CLASSIFICATION_THRESHOLD = 0.5
+CLASSIFICATION_THRESHOLD_GRID_STEP = 0.05
+
+from . import evaluation  # noqa: E402
+from . import imputation  # noqa: E402
+from . import calibration  # noqa: E402
 
 # Algorithms expected to export a MOJO. Inference scores model.h2o on the
 # H2O cluster; the MOJO and its genmodel jar are logged as version-independent
@@ -45,6 +48,29 @@ MOJO_EXPORT_ALGOS = frozenset({"gbm", "drf", "xgboost", "xrt"})
 
 MOJO_FILENAME = "model.zip"
 GENMODEL_JAR_FILENAME = "h2o-genmodel.jar"
+
+
+def get_classification_threshold_from_run(
+    run_id: str,
+    *,
+    fallback: float = DEFAULT_CLASSIFICATION_THRESHOLD,
+    client: t.Optional[MlflowClient] = None,
+) -> float:
+    """Read the resolved ``classification_threshold`` logged on an MLflow run."""
+    mlflow_client = client or MlflowClient()
+    try:
+        run = mlflow_client.get_run(run_id)
+        if "classification_threshold" in run.data.params:
+            return float(run.data.params["classification_threshold"])
+    except Exception as exc:
+        LOGGER.warning(
+            "Could not read classification_threshold from MLflow run %s, "
+            "using fallback %s: %s",
+            run_id,
+            fallback,
+            exc,
+        )
+    return float(fallback)
 
 
 def safe_h2o_init(base_port: int = 54321, mem_per_cluster: str = "4G") -> None:
@@ -377,6 +403,7 @@ def log_h2o_experiment(
     calibrate: bool = False,
     imputer: t.Optional[imputation.SklearnImputerWrapper] = None,
     classification_threshold: float = 0.5,
+    classification_threshold_strategy: t.Literal["fixed", "youden_j"] = "fixed",
     full_dataset_df: t.Optional[pd.DataFrame] = None,
 ) -> pd.DataFrame:
     """
@@ -393,7 +420,8 @@ def log_h2o_experiment(
         sample_weight_col: Column name for sample weights.
         calibrate: Whether to calibrate probabilities.
         imputer: Optional sklearn imputer wrapper.
-        classification_threshold: Classification threshold for converting probabilities to binary predictions. Default is 0.5.
+        classification_threshold: Fixed cutoff or Youden-J fallback. Default is 0.5.
+        classification_threshold_strategy: ``fixed`` or ``youden_j``.
         full_dataset_df: Optional pre-imputation pandas modeling frame to persist as
             ``inputs/full_dataset.parquet``. Prefer this over an H2O→pandas roundtrip,
             which can drop columns the sklearn imputer still requires at predict time.
@@ -452,6 +480,7 @@ def log_h2o_experiment(
             sample_weight_col=sample_weight_col,
             pos_label=pos_label,
             classification_threshold=classification_threshold,
+            classification_threshold_strategy=classification_threshold_strategy,
         )
 
         if metrics:
@@ -565,6 +594,7 @@ def log_h2o_model(
     test: h2o.H2OFrame,
     pos_label: PosLabelType,
     classification_threshold: float = 0.5,
+    classification_threshold_strategy: t.Literal["fixed", "youden_j"] = "fixed",
     sample_weight_col: str = "sample_weight",
     target_col: str = "target",
     imputer: t.Optional[imputation.SklearnImputerWrapper] = None,
@@ -590,18 +620,22 @@ def log_h2o_model(
             y_val = _binarize_targets(y_val_raw, pos_label)
             calibrator.fit(p_val_raw, y_val)
 
-        # compute scalar metrics once
-        metrics, preds = evaluation.get_metrics_fixed_threshold_all_splits(
-            model=model,
-            train=train,
-            valid=valid,
-            test=test,
-            target_col=target_col,
-            pos_label=pos_label,
-            classification_threshold=classification_threshold,
-            sample_weight_col=sample_weight_col,
-            calibrator=calibrator,
+        # Resolve threshold (possibly via Youden-J on validation) and compute metrics
+        metrics, preds, threshold_selection = (
+            evaluation.get_metrics_fixed_threshold_all_splits(
+                model=model,
+                train=train,
+                valid=valid,
+                test=test,
+                target_col=target_col,
+                pos_label=pos_label,
+                classification_threshold=classification_threshold,
+                classification_threshold_strategy=classification_threshold_strategy,
+                sample_weight_col=sample_weight_col,
+                calibrator=calibrator,
+            )
         )
+        resolved_threshold = float(threshold_selection.threshold)
 
         # ensure clean run context
         try:
@@ -621,10 +655,37 @@ def log_h2o_model(
             except Exception as e:
                 LOGGER.debug(f"Skipping mlflow.set_tag (no real run / mocked env): {e}")
 
-            # Log classification threshold as a parameter
+            # Log resolved threshold + selection metadata for inference/reporting reuse
+            mlflow.log_param("classification_threshold", resolved_threshold)
             mlflow.log_param(
-                "classification_threshold", float(classification_threshold)
+                "classification_threshold_strategy",
+                threshold_selection.strategy,
             )
+            if threshold_selection.selection_split is not None:
+                mlflow.log_param(
+                    "classification_threshold_selection_split",
+                    threshold_selection.selection_split,
+                )
+            if threshold_selection.youden_j is not None:
+                mlflow.log_param(
+                    "classification_threshold_youden_j",
+                    float(threshold_selection.youden_j),
+                )
+            if threshold_selection.tpr is not None:
+                mlflow.log_param(
+                    "classification_threshold_tpr",
+                    float(threshold_selection.tpr),
+                )
+            if threshold_selection.fpr is not None:
+                mlflow.log_param(
+                    "classification_threshold_fpr",
+                    float(threshold_selection.fpr),
+                )
+            if threshold_selection.fallback_reason is not None:
+                mlflow.log_param(
+                    "classification_threshold_fallback_reason",
+                    threshold_selection.fallback_reason,
+                )
 
             if calibrator is not None:
                 calibration_applied = bool(
@@ -659,7 +720,7 @@ def log_h2o_model(
                     "y_prob"
                 ]  # calibrated if calibrator is provided
                 w = preds[split_label]["weights"]
-                y_pred = (p_cal >= classification_threshold).astype(int)
+                y_pred = (p_cal >= resolved_threshold).astype(int)
 
                 with _suppress_output():
                     evaluation.generate_all_classification_plots(

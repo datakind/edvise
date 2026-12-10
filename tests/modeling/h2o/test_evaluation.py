@@ -34,6 +34,99 @@ def test_build_roc_curve_table_matches_sklearn_auc_on_random_scores():
     assert auc_table == pytest.approx(roc_auc_score(y_true, y_scores), abs=0.01)
 
 
+def test_select_classification_threshold_fixed_returns_fallback():
+    result = evaluation.select_classification_threshold(
+        np.array([0, 1]),
+        np.array([0.1, 0.9]),
+        strategy="fixed",
+        fallback_threshold=0.45,
+    )
+    assert result.threshold == pytest.approx(0.45)
+    assert result.strategy == "fixed"
+    assert result.youden_j is None
+
+
+def test_select_classification_threshold_youden_j_picks_best_on_grid():
+    # Perfect separation: negatives <= 0.4, positives >= 0.8
+    y_true = np.array([0, 0, 0, 1, 1, 1])
+    y_prob = np.array([0.1, 0.2, 0.4, 0.8, 0.9, 0.95])
+
+    result = evaluation.select_classification_threshold(
+        y_true,
+        y_prob,
+        strategy="youden_j",
+        fallback_threshold=0.5,
+    )
+
+    assert result.strategy == "youden_j"
+    assert result.selection_split == "validate"
+    assert result.fallback_reason is None
+    # Any cutoff in (0.4, 0.8] is perfect; tie-break prefers closest to 0.5
+    assert result.threshold == pytest.approx(0.5)
+    assert result.youden_j == pytest.approx(1.0)
+    assert result.tpr == pytest.approx(1.0)
+    assert result.fpr == pytest.approx(0.0)
+
+
+def test_select_classification_threshold_youden_j_tiebreak_lower_when_equidistant():
+    # Coarse grid so 0.4 and 0.6 are the only perfect cutoffs and equidistant from 0.5
+    y_true = np.array([0, 0, 1, 1])
+    y_prob = np.array([0.1, 0.35, 0.65, 0.9])
+
+    result = evaluation.select_classification_threshold(
+        y_true,
+        y_prob,
+        strategy="youden_j",
+        fallback_threshold=0.5,
+        grid_step=0.2,
+    )
+    assert result.threshold == pytest.approx(0.4)
+    assert result.youden_j == pytest.approx(1.0)
+
+
+def test_select_classification_threshold_youden_j_honors_sample_weights():
+    y_true = np.array([0, 0, 1, 1])
+    y_prob = np.array([0.2, 0.6, 0.55, 0.9])
+    # Huge weight on the negative at 0.6 makes mid cutoffs costly
+    weights = np.array([1.0, 100.0, 1.0, 1.0])
+
+    unweighted = evaluation.select_classification_threshold(
+        y_true, y_prob, strategy="youden_j", fallback_threshold=0.5
+    )
+    weighted = evaluation.select_classification_threshold(
+        y_true,
+        y_prob,
+        strategy="youden_j",
+        fallback_threshold=0.5,
+        sample_weight=weights,
+    )
+
+    assert unweighted.strategy == "youden_j"
+    assert weighted.strategy == "youden_j"
+    assert unweighted.threshold == pytest.approx(0.5)
+    assert weighted.threshold == pytest.approx(0.65)
+
+
+def test_select_classification_threshold_youden_j_falls_back_one_class():
+    result = evaluation.select_classification_threshold(
+        np.array([1, 1, 1]),
+        np.array([0.2, 0.5, 0.9]),
+        strategy="youden_j",
+        fallback_threshold=0.55,
+    )
+    assert result.threshold == pytest.approx(0.55)
+    assert result.fallback_reason == "insufficient_label_diversity"
+
+
+def test_select_classification_threshold_rejects_unknown_strategy():
+    with pytest.raises(ValueError, match="Unknown classification_threshold_strategy"):
+        evaluation.select_classification_threshold(
+            np.array([0, 1]),
+            np.array([0.2, 0.8]),
+            strategy="not_a_real_strategy",  # type: ignore[arg-type]
+        )
+
+
 def test_create_and_log_h2o_model_comparison(monkeypatch, tmp_path):
     # Fake leaderboard with only GBM models
     fake_lb = pd.DataFrame(

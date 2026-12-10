@@ -89,29 +89,61 @@ def register_metric_sections(card, registry):
         Returns a markdown string describing the classification threshold used for predictions.
         The threshold is retrieved from MLflow run parameters (logged during training) or from config.
         """
-        # Try to get threshold from MLflow run params first
+        # Try to get threshold + selection strategy from MLflow run params first
         threshold = None
+        strategy = None
+        youden_j = None
+        selection_split = None
         try:
             if hasattr(card, "run_id") and card.run_id:
                 run = card.client.get_run(card.run_id)
-                if "classification_threshold" in run.data.params:
-                    threshold = float(run.data.params["classification_threshold"])
+                params = run.data.params
+                if "classification_threshold" in params:
+                    threshold = float(params["classification_threshold"])
+                strategy = params.get("classification_threshold_strategy")
+                if "classification_threshold_youden_j" in params:
+                    youden_j = float(params["classification_threshold_youden_j"])
+                selection_split = params.get("classification_threshold_selection_split")
         except Exception:
             pass
 
         # Fallback to config if not found in MLflow
+        modeling = getattr(card.cfg, "modeling", None)
+        training = getattr(modeling, "training", None)
         if threshold is None:
-            modeling = getattr(card.cfg, "modeling", None)
-            training = getattr(modeling, "training", None)
             if training:
                 threshold = getattr(training, "classification_threshold", 0.5)
             else:
                 threshold = 0.5
+        if strategy is None and training is not None:
+            strategy = getattr(training, "classification_threshold_strategy", "fixed")
+
+        # Format using existing model-card threshold formatter
+        threshold_display = card.format.format_threshold(threshold)
+
+        selection_note = ""
+        if strategy == "youden_j":
+            from edvise.modeling.h2o_ml.utils import (
+                CLASSIFICATION_THRESHOLD_GRID_STEP,
+            )
+
+            split_txt = selection_split or "validate"
+            j_txt = (
+                f" (Youden's J={card.format.format_threshold(youden_j)})"
+                if isinstance(youden_j, float)
+                else ""
+            )
+            selection_note = (
+                f"{card.format.indent_level(2)}- This cutoff was selected automatically "
+                f"on the {split_txt} split by maximizing Youden's J (TPR - FPR)"
+                f"{j_txt}, searching multiples of {CLASSIFICATION_THRESHOLD_GRID_STEP}.\n"
+            )
 
         threshold_note = (
-            f"{card.format.indent_level(1)}- A [classification threshold](#glossary-classification-threshold) of {threshold} was used to convert "
+            f"{card.format.indent_level(1)}- A [classification threshold](#glossary-classification-threshold) of {threshold_display} was used to convert "
             f"predicted probabilities into final binary classifications. The model produces a probability that a student needs support. "
-            f"If this probability is greater than or equal to {threshold}, the student is classified as needing support.\n"
+            f"If this probability is greater than or equal to {threshold_display}, the student is classified as needing support.\n"
+            f"{selection_note}"
             f"{card.format.indent_level(2)}- Lower thresholds (e.g., 0.4) increase [recall](#glossary-recall), meaning fewer students who need support are missed, "
             f"but more students may be flagged unnecessarily.\n"
             f"{card.format.indent_level(2)}- Higher thresholds (e.g., 0.6) increase [precision](#glossary-precision), meaning flagged students are more likely to truly need support, "

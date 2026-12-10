@@ -117,6 +117,7 @@ class TrainingParams(t.TypedDict, total=False):
     workspace_path: str
     seed: int
     classification_threshold: float
+    classification_threshold_strategy: str
 
 
 class TrainingTask:
@@ -432,6 +433,9 @@ class TrainingTask:
         )
 
         classification_threshold = training_cfg.classification_threshold
+        classification_threshold_strategy = (
+            training_cfg.classification_threshold_strategy
+        )
 
         training_params: TrainingParams = {
             "db_run_id": db_run_id,
@@ -450,6 +454,7 @@ class TrainingTask:
             "workspace_path": workspace_path,
             "seed": self.cfg.random_state or 42,  # fallback to ensure it's an int
             "classification_threshold": classification_threshold,
+            "classification_threshold_strategy": classification_threshold_strategy,
         }
 
         experiment_id, *_ = modeling.h2o_ml.training.run_h2o_automl_classification(
@@ -513,11 +518,18 @@ class TrainingTask:
                 calibrator = modeling.h2o_ml.calibration.SklearnCalibratorWrapper.load(
                     run_id=run_id
                 )
-                # Get threshold from config for predictions and bias evaluation
-                classification_threshold = (
+                # Prefer each run's resolved threshold (logged during training)
+                config_threshold = (
                     self.cfg.modeling.training.classification_threshold
                     if self.cfg.modeling and self.cfg.modeling.training
                     else 0.5
+                )
+                classification_threshold = (
+                    h2o_utils.get_classification_threshold_from_run(
+                        run_id,
+                        fallback=config_threshold,
+                        client=self.client,
+                    )
                 )
                 labels, probs = modeling.h2o_ml.inference.predict_h2o(
                     features=df_features_imp,
@@ -565,11 +577,22 @@ class TrainingTask:
         top_run_name, top_run_id = next(iter(selected_runs.items()))
         logging.info(f"Selected top run: {top_run_name} & {top_run_id}")
 
+        config_threshold = (
+            self.cfg.modeling.training.classification_threshold
+            if self.cfg.modeling and self.cfg.modeling.training
+            else h2o_utils.DEFAULT_CLASSIFICATION_THRESHOLD
+        )
+        resolved_threshold = h2o_utils.get_classification_threshold_from_run(
+            top_run_id,
+            fallback=config_threshold,
+            client=self.client,
+        )
         edvise_utils.update_config.update_run_metadata(
             config_path=self.args.config_file_path,
             run_id=top_run_id,
             experiment_id=experiment_id,
             extra_save_paths=extra_save_paths,
+            classification_threshold=resolved_threshold,
         )
 
         # create parameter for updated config post model-selection
@@ -624,11 +647,16 @@ class TrainingTask:
         if background_data_sample is None:
             background_data_sample = 500
 
-        # Get threshold from config
-        classification_threshold = (
+        # Prefer selected run's resolved threshold; config is fallback / post-select copy
+        config_threshold = (
             self.cfg.modeling.training.classification_threshold
             if self.cfg.modeling and self.cfg.modeling.training
             else 0.5
+        )
+        classification_threshold = h2o_utils.get_classification_threshold_from_run(
+            model_cfg.run_id,
+            fallback=config_threshold,
+            client=self.client,
         )
         cfg = PredConfig(
             model_run_id=model_cfg.run_id,
