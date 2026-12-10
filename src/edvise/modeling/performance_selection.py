@@ -7,11 +7,16 @@ the feature-engine selector.
 
 from __future__ import annotations
 
-import importlib.metadata
 import logging
 import re
 import typing as t
 from collections.abc import Collection
+from pathlib import Path
+
+try:
+    import tomllib
+except ImportError:  # Python 3.10
+    import tomli as tomllib
 
 import numpy as np
 import pandas as pd
@@ -43,15 +48,31 @@ def selection_estimator(random_state: int) -> t.Any:
     )
 
 
-def _pinned_feature_engine_version() -> str:
-    """Exact ``feature-engine`` pin declared on the installed edvise package.
-
-    The pin lives in ``pyproject.toml`` and is published in the package metadata.
-    """
-    for requirement in importlib.metadata.requires("edvise") or ():
+def _pin_from_requirements(requirements: t.Iterable[str]) -> str | None:
+    for requirement in requirements:
         if match := _FEATURE_ENGINE_PIN.match(requirement):
             return match.group(1)
-    raise RuntimeError("edvise dependencies do not pin feature-engine with ==")
+    return None
+
+
+def _pinned_feature_engine_version() -> str:
+    """Exact ``feature-engine`` pin from the checkout's ``pyproject.toml``.
+
+    Training jobs load this source tree from git, so the pin is read from the
+    file rather than from an installed edvise distribution.
+    """
+    for parent in Path(__file__).resolve().parents:
+        path = parent / "pyproject.toml"
+        if not path.is_file():
+            continue
+        with path.open("rb") as handle:
+            dependencies = (
+                tomllib.load(handle).get("project", {}).get("dependencies", [])
+            )
+        if pin := _pin_from_requirements(str(item) for item in dependencies):
+            return pin
+        break
+    raise RuntimeError("pyproject.toml dependencies do not pin feature-engine with ==")
 
 
 def require_feature_engine() -> None:
