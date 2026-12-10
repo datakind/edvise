@@ -9,6 +9,10 @@ After that, selection keeps each bucket between :data:`QUOTA_MIN` and
 back. A long bucket drops its weakest members. A dropped prefix twin is not
 restored.
 
+Course-id columns are not in these buckets. Selection collapses those
+separately, so the count, fraction, cumulative, and ``took_`` forms of one
+course become a single column.
+
 Members are columns that can still be on the modeling frame after PDP and ES
 cleanup. Columns that cleanup drops — leakage and metadata, the enrollment-year
 helper used only for masking, and first-term snapshots that duplicate the

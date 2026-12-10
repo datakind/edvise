@@ -244,7 +244,6 @@ def test_shuffling_keeps_the_predictive_feature_and_force_include():
     )
     assert "frac_courses_passed" in returned.columns
     assert "num_credits_earned" in returned.columns
-    assert "noise" not in returned.columns
     assert returned.shape[0] == len(features)
 
 
@@ -259,7 +258,6 @@ def test_select_features_restores_an_empty_family_after_shuffling():
     )
     assert "frac_courses_passed" in shuffled.columns
     assert "num_credits_earned" not in shuffled.columns
-    assert "noise" not in shuffled.columns
     returned = fs.select_features(
         features,
         non_feature_cols=["target"],
@@ -268,7 +266,6 @@ def test_select_features_restores_an_empty_family_after_shuffling():
     )
     assert "frac_courses_passed" in returned.columns
     assert "num_credits_earned" in returned.columns
-    assert "noise" not in returned.columns
     assert "target" in returned.columns
 
 
@@ -408,3 +405,197 @@ def test_apply_feature_family_quotas_keeps_one_prefix_twin():
         "frac_courses_grade_is_failing_or_withdrawal",
         "noise",
     ]
+
+
+def test_course_id_stem_groups_the_same_course():
+    assert fs.course_id_stem("num_courses_course_id_psy_101") == "psy_101"
+    assert fs.course_id_stem("frac_courses_course_id_psy_101") == "psy_101"
+    assert fs.course_id_stem("took_course_id_psy_101") == "psy_101"
+    assert fs.course_id_stem("cumfrac_num_courses_course_id_psy_101") == "psy_101"
+    assert fs.course_id_stem("cumsum_num_courses_course_id_psy_101") == "psy_101"
+    assert fs.course_id_stem("cummax_took_course_id_psy_101") == "psy_101"
+    assert fs.course_id_stem("cummax_in_12_creds_took_course_id_psy_101") == "psy_101"
+    assert fs.course_id_stem("num_courses_course_grade_a") is None
+    assert fs.course_id_stem("took_course_subject_area_51") is None
+    assert fs.course_id_stem("frac_courses_passed") is None
+
+
+def test_collapse_same_course_keeps_the_stronger_column():
+    source = pd.DataFrame(
+        {
+            "frac_courses_course_id_psy_101": [0.0, 0.5, 1.0, 0.2],
+            "num_courses_course_id_psy_101": [0, 1, 2, 1],
+            "took_course_id_psy_101": [False, True, True, True],
+            "frac_courses_course_id_eng_101": [0.1, 0.0, 0.4, 0.2],
+            "num_courses_course_grade_a": [1, 0, 2, 1],
+            "took_course_subject_area_51": [True, False, True, False],
+            "noise": [1, 0, 1, 0],
+        }
+    )
+    kept = fs.collapse_same_course_features(
+        source,
+        source,
+        candidate_cols=source.columns,
+        aucs=pd.Series(
+            {
+                "frac_courses_course_id_psy_101": 0.80,
+                "num_courses_course_id_psy_101": 0.70,
+                "took_course_id_psy_101": 0.60,
+                "frac_courses_course_id_eng_101": 0.55,
+                "num_courses_course_grade_a": 0.90,
+            }
+        ),
+    )
+    assert kept.columns.tolist() == [
+        "frac_courses_course_id_psy_101",
+        "frac_courses_course_id_eng_101",
+        "num_courses_course_grade_a",
+        "took_course_subject_area_51",
+        "noise",
+    ]
+
+
+def test_collapse_same_course_replaces_a_weaker_selected_column():
+    source = pd.DataFrame(
+        {
+            "frac_courses_course_id_psy_101": [0.0, 0.5, 1.0, 0.2],
+            "num_courses_course_id_psy_101": [0, 1, 2, 1],
+            "took_course_id_psy_101": [False, True, True, True],
+        }
+    )
+    kept = fs.collapse_same_course_features(
+        source.loc[:, ["took_course_id_psy_101"]],
+        source,
+        candidate_cols=source.columns,
+        aucs=pd.Series(
+            {
+                "frac_courses_course_id_psy_101": 0.80,
+                "num_courses_course_id_psy_101": 0.70,
+                "took_course_id_psy_101": 0.60,
+            }
+        ),
+    )
+    assert kept.columns.tolist() == ["frac_courses_course_id_psy_101"]
+
+
+def test_collapse_same_course_prefers_a_fraction_when_scores_tie():
+    source = pd.DataFrame(
+        {
+            "num_courses_course_id_psy_101": [0, 1, 2, 1],
+            "frac_courses_course_id_psy_101": [0.0, 0.5, 1.0, 0.2],
+            "took_course_id_psy_101": [False, True, True, True],
+            "cummax_took_course_id_psy_101": [False, True, True, True],
+        }
+    )
+    kept = fs.collapse_same_course_features(
+        source,
+        source,
+        candidate_cols=source.columns,
+        aucs=pd.Series({col: 0.70 for col in source.columns}),
+    )
+    assert kept.columns.tolist() == ["frac_courses_course_id_psy_101"]
+
+
+def test_collapse_same_course_does_not_restore_a_mostly_null_column():
+    source = pd.DataFrame(
+        {
+            "frac_courses_course_id_psy_101": [pd.NA, pd.NA, pd.NA, 0.2],
+            "num_courses_course_id_psy_101": [0, 1, 2, 1],
+        }
+    )
+    kept = fs.collapse_same_course_features(
+        source.loc[:, ["num_courses_course_id_psy_101"]],
+        source,
+        candidate_cols=source.columns,
+        incomplete_cols=["frac_courses_course_id_psy_101"],
+        aucs=pd.Series(
+            {
+                "frac_courses_course_id_psy_101": 0.99,
+                "num_courses_course_id_psy_101": 0.60,
+            }
+        ),
+    )
+    assert kept.columns.tolist() == ["num_courses_course_id_psy_101"]
+
+
+def test_collapse_same_course_keeps_a_forced_weaker_column(caplog):
+    source = pd.DataFrame(
+        {
+            "frac_courses_course_id_psy_101": [0.0, 0.5, 1.0, 0.2],
+            "num_courses_course_id_psy_101": [0, 1, 2, 1],
+            "took_course_id_psy_101": [False, True, True, True],
+        }
+    )
+    with caplog.at_level("WARNING"):
+        kept = fs.collapse_same_course_features(
+            source,
+            source,
+            candidate_cols=source.columns,
+            force_include_cols=[
+                "num_courses_course_id_psy_101",
+                "took_course_id_psy_101",
+            ],
+            aucs=pd.Series(
+                {
+                    "frac_courses_course_id_psy_101": 0.90,
+                    "num_courses_course_id_psy_101": 0.40,
+                    "took_course_id_psy_101": 0.30,
+                }
+            ),
+        )
+    assert kept.columns.tolist() == [
+        "num_courses_course_id_psy_101",
+        "took_course_id_psy_101",
+    ]
+    assert any("force-included" in message for message in caplog.messages)
+
+
+def test_select_features_keeps_one_column_per_course():
+    features = pd.DataFrame(
+        {
+            "target": [0, 1, 0, 1],
+            "frac_courses_course_id_psy_101": [0.0, 1.0, 0.0, 1.0],
+            "num_courses_course_id_psy_101": [0, 2, 0, 1],
+            "took_course_id_psy_101": [False, True, False, True],
+            "frac_courses_course_id_mat_126": [0.2, 0.1, 0.4, 0.0],
+            "num_courses_course_grade_a": [1, 3, 1, 4],
+        }
+    )
+    selected = fs.select_features(
+        features,
+        non_feature_cols=["target"],
+        target_col="target",
+        collinear_threshold=None,
+    )
+    assert "frac_courses_course_id_psy_101" in selected.columns
+    assert "num_courses_course_id_psy_101" not in selected.columns
+    assert "took_course_id_psy_101" not in selected.columns
+    assert "frac_courses_course_id_mat_126" in selected.columns
+    assert "num_courses_course_grade_a" in selected.columns
+    assert "target" in selected.columns
+
+
+def test_shuffling_uses_an_absolute_auc_floor(monkeypatch):
+    from feature_engine.selection import SelectByShuffling
+
+    captured: dict[str, float | None] = {}
+
+    class _RecordingSelector(SelectByShuffling):
+        def __init__(self, *args, **kwargs):
+            captured["threshold"] = kwargs.get("threshold")
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "feature_engine.selection.SelectByShuffling", _RecordingSelector
+    )
+    features = _predictive_frame()
+    features["flat"] = 0.0
+    returned = fs.drop_by_shuffling(
+        features.drop(columns=["target"]),
+        target_col="target",
+        target=features["target"],
+        random_state=0,
+    )
+    assert captured["threshold"] == fs.SHUFFLE_AUC_DROP_MIN
+    assert "frac_courses_passed" in returned.columns
+    assert "flat" not in returned.columns

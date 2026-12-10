@@ -1,6 +1,7 @@
 import logging
+import re
 import typing as t
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 
 import pandas as pd
 
@@ -19,6 +20,11 @@ LOGGER = logging.getLogger(__name__)
 # Max fraction of nulls allowed when keeping a feature. Config may set a stricter
 # (lower) value; values above this cap are clamped for feature selection.
 MAX_INCOMPLETE_THRESHOLD = 0.2
+# A permuted column must cost at least this much ROC AUC to be kept. The mean
+# drop is not used: a long tail of unused columns pulls that mean toward zero.
+SHUFFLE_AUC_DROP_MIN = 0.001
+# feature_family strips cummax_ and leaves the credit-window prefix in place.
+_TOOK_COURSE_RE = re.compile(r"^(?:in_\d+_creds_)?took_(?=course_id_)")
 # Compared together so 0/1 matches True/False. Kept separate from labels so "1" is not a copy of 1.
 _NUMBER_OR_BOOL = ("number", "boolean")
 _CATEGORICAL = ("string", "category", "object")
@@ -37,11 +43,13 @@ def select_features(
 ) -> pd.DataFrame:
     """
     Select features by dropping incomplete, near-constant, and identical
-    columns, then dropping numeric columns that shuffling shows are unused.
+    columns, then dropping numeric columns whose shuffled values change ROC AUC
+    by less than ``SHUFFLE_AUC_DROP_MIN``.
 
     Keep-scores (univariate AUC, mutual information, absolute Spearman) are
-    computed once on ``df`` and used to keep each feature family between one
-    and three columns.
+    computed once on ``df``. They keep each feature family between one and
+    three columns, and they keep one column per catalog course. Count, fraction,
+    cumulative, and ``took_`` columns for that course collapse to the strongest.
     Pass the training split so those scores, and the shuffling model, do not
     see test labels.
 
@@ -124,16 +132,16 @@ def select_features(
             random_state=seed,
         )
     feature_cols = [col for col in df.columns if col not in set(non_feature_cols)]
-    df_selected = apply_feature_family_quotas(
-        df_selected,
-        df,
-        candidate_cols=feature_cols,
-        force_include_cols=force_include_cols,
-        incomplete_cols=mostly_null,
-        aucs=aucs,
-        mis=mis,
-        corrs=corrs,
-    )
+    scored = {
+        "candidate_cols": feature_cols,
+        "force_include_cols": force_include_cols,
+        "incomplete_cols": mostly_null,
+        "aucs": aucs,
+        "mis": mis,
+        "corrs": corrs,
+    }
+    for step in (apply_feature_family_quotas, collapse_same_course_features):
+        df_selected = step(df_selected, df, **scored)
 
     selected_feature_cols = set(df_selected.columns)
     orig_feature_cols = set(df.columns) - set(non_feature_cols)
@@ -183,6 +191,21 @@ def _keep_key(
         _metric_value(mis, column, 0.0),
         abs(_metric_value(corrs, column, 0.0)),
     )
+
+
+def course_id_stem(name: str) -> str | None:
+    """Catalog id shared by the count, fraction, cumulative, and took-it columns.
+
+    Reuses :func:`feature_family` for the ``frac_`` / ``num_`` / ``cum*`` prefixes.
+    ``took_`` and the first-credits window are not part of that stem, so they
+    are removed here before reading ``course_id_``.
+    """
+    from edvise.model_prep.target_associations import feature_family
+
+    stem = _TOOK_COURSE_RE.sub("", feature_family(name))
+    if stem.startswith("course_id_"):
+        return stem.removeprefix("course_id_")
+    return None
 
 
 def _keep_metric_series(
@@ -353,8 +376,8 @@ def drop_by_shuffling(
     """Drop numeric features whose shuffled values barely change ROC AUC.
 
     Uses feature-engine ``SelectByShuffling``. One cross-validated forest is
-    trained, then each numeric or boolean column is permuted. ``threshold=None``
-    drops columns whose performance drop is below the mean drop. Categorical
+    trained, then each numeric or boolean column is permuted. A column is
+    dropped when the ROC AUC drop is below ``SHUFFLE_AUC_DROP_MIN``. Categorical
     columns are left in place. Force-included columns are scored with the rest
     and put back if the selector drops them.
     """
@@ -371,7 +394,7 @@ def drop_by_shuffling(
         estimator=selection_estimator(random_state),
         scoring=PERFORMANCE_SCORING,
         cv=PERFORMANCE_CV,
-        threshold=None,
+        threshold=SHUFFLE_AUC_DROP_MIN,
         random_state=random_state,
     )
     return fit_model_selector(
@@ -384,9 +407,11 @@ def drop_by_shuffling(
     )
 
 
-def _weaker_prefix_twins(
+def _collapse_stems(
     columns: list[str],
     *,
+    stem_of: Callable[[str], str | None],
+    label: str,
     selected: set[str],
     forced: set[str],
     ineligible: set[str],
@@ -394,17 +419,21 @@ def _weaker_prefix_twins(
     mis: pd.Series,
     corrs: pd.Series,
 ) -> tuple[list[str], list[str]]:
-    """Columns to drop so a family keeps one ``frac_`` / ``num_`` / ``cum*`` stem.
+    """Columns to drop so each stem keeps one representation.
 
-    The second list is stronger twins to put back when a weaker twin is already
-    selected. Equal scores keep a fraction, then a count, then a cumulative
-    column. Force-included columns stay.
+    The second list is stronger columns to put back when a weaker one is already
+    selected. Equal scores keep a fraction, then a count, then any other column,
+    then a cumulative column. Force-included columns stay. A stem function that
+    returns None leaves that column out of every group.
     """
-    from edvise.model_prep.target_associations import feature_family
+    from edvise.model_prep.target_associations import _name_pref
 
     grouped: dict[str, list[str]] = {}
     for column in columns:
-        grouped.setdefault(feature_family(column), []).append(column)
+        stem = stem_of(column)
+        if stem is None:
+            continue
+        grouped.setdefault(stem, []).append(column)
     drop: list[str] = []
     add: list[str] = []
     for stem, members in grouped.items():
@@ -416,7 +445,8 @@ def _weaker_prefix_twins(
         protected = [column for column in contestants if column in forced]
         if len(protected) > 1:
             LOGGER.warning(
-                "prefix stem '%s' has %s force-included columns; keeping all of them: %s",
+                "%s '%s' has %s force-included columns; keeping all of them: %s",
+                label,
                 stem,
                 len(protected),
                 protected,
@@ -429,15 +459,7 @@ def _weaker_prefix_twins(
                     sorted(contestants),
                     key=lambda column: (
                         *_keep_key(column, aucs, mis, corrs),
-                        -(
-                            0
-                            if column.startswith("frac_")
-                            else 1
-                            if column.startswith("num_")
-                            else 3
-                            if column.startswith("cum")
-                            else 2
-                        ),
+                        -_name_pref(column),
                     ),
                 )
             }
@@ -449,9 +471,63 @@ def _weaker_prefix_twins(
         if any(column in selected for column in losers):
             add.extend(column for column in chosen if column not in selected)
         LOGGER.info(
-            "prefix stem '%s' keeps %s and drops %s", stem, sorted(chosen), losers
+            "%s '%s' keeps %s and drops %s", label, stem, sorted(chosen), losers
         )
     return drop, add
+
+
+def _frame_after_edits(
+    df_selected: pd.DataFrame,
+    df_source: pd.DataFrame,
+    drop: Collection[str],
+    add: Collection[str],
+) -> pd.DataFrame:
+    selected = set(df_selected.columns)
+    keep = (selected | set(add)) - set(drop)
+    if keep == selected:
+        return df_selected
+    return _columns_in_order(df_source, keep)
+
+
+def collapse_same_course_features(
+    df_selected: pd.DataFrame,
+    df_source: pd.DataFrame,
+    *,
+    candidate_cols: Collection[str],
+    force_include_cols: t.Optional[Collection[str]] = None,
+    incomplete_cols: t.Optional[Collection[str]] = None,
+    aucs: pd.Series | None = None,
+    mis: pd.Series | None = None,
+    corrs: pd.Series | None = None,
+) -> pd.DataFrame:
+    """Keep one column for each catalog course.
+
+    Count, fraction, cumulative, and ``took_`` columns for the same course id
+    collapse to the strongest keep-score. A weaker column that is already
+    selected is replaced by that stronger column. Mostly-null columns stay
+    dropped. Force-included columns stay. Columns for different courses, and
+    columns that are not a course id, are left alone.
+    """
+    aucs, mis, corrs = _bound_scores(aucs, mis, corrs)
+    selected = set(df_selected.columns)
+    source_columns = set(df_source.columns)
+    course_cols = [
+        col
+        for col in candidate_cols
+        if col in source_columns and course_id_stem(col) is not None
+    ]
+    drop, add = _collapse_stems(
+        course_cols,
+        stem_of=course_id_stem,
+        label="course",
+        selected=selected,
+        forced=set(force_include_cols or []),
+        ineligible=set(incomplete_cols or []),
+        aucs=aucs,
+        mis=mis,
+        corrs=corrs,
+    )
+    return _frame_after_edits(df_selected, df_source, drop, add)
 
 
 def apply_feature_family_quotas(
@@ -475,6 +551,8 @@ def apply_feature_family_quotas(
     leave a family above the maximum. Columns in ``incomplete_cols`` were
     dropped because they are mostly or entirely null, and stay dropped.
     """
+    from edvise.model_prep.target_associations import feature_family
+
     if min_count > max_count:
         raise ValueError(f"quota min_count={min_count} is above max_count={max_count}")
     aucs, mis, corrs = _bound_scores(aucs, mis, corrs)
@@ -495,8 +573,10 @@ def apply_feature_family_quotas(
         ]
         if not present:
             continue
-        twin_drop, twin_add = _weaker_prefix_twins(
+        twin_drop, twin_add = _collapse_stems(
             present,
+            stem_of=feature_family,
+            label="prefix stem",
             selected=selected,
             forced=forced,
             ineligible=mostly_null,
@@ -553,7 +633,4 @@ def apply_feature_family_quotas(
                 family,
                 max_count,
             )
-    keep = (selected | set(restore)) - set(trim)
-    if keep == selected:
-        return df_selected
-    return _columns_in_order(df_source, keep)
+    return _frame_after_edits(df_selected, df_source, trim, restore)
