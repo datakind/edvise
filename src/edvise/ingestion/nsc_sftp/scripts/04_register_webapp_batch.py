@@ -10,6 +10,7 @@ TODO: Need to set up retention policy for tmp directory & remove files after X d
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sys
@@ -64,6 +65,7 @@ from edvise.ingestion.nsc_sftp.webapp_batch import (  # noqa: E402
     select_tmp_registration_pair,
     shared_pdp_ids,
     split_csv_path,
+    stuck_school_message,
     tmp_original_file_name,
 )
 from edvise.utils.gcs import assert_safe_volume_segment  # noqa: E402
@@ -342,7 +344,7 @@ def _run_staged_registrations() -> None:
         try:
             result = _register_one(pair, bronze_dir_cache)
         except Exception as exc:
-            failed.append(f"pdp_id={pair.pdp_id} stamp={pair.stamp}: {exc}")
+            failed.append(stuck_school_message(pair, exc))
             logger.exception("register_pair failed for pdp_id=%s", pair.pdp_id)
             continue
         line = _registered_line(pair, result)
@@ -380,11 +382,16 @@ def _run_staged_registrations() -> None:
         )
 
     log_section(logger, "Registered", written)
-    log_section(logger, "Failed", failed)
-    runtime.notebook_exit(
-        dbutils,
-        f"REGISTERED={len(written)};FAILED={len(failed)};UNPAIRED={len(problems)}",
+    log_section(
+        logger,
+        "Failed",
+        failed,
+        level=logging.WARNING if failed else logging.INFO,
     )
+    summary = f"REGISTERED={len(written)};FAILED={len(failed)};UNPAIRED={len(problems)}"
+    if failed:
+        raise RuntimeError(summary + "\n" + "\n".join(failed))
+    runtime.notebook_exit(dbutils, summary)
 
 
 if runtime.job_param_bool("registration_only", False):
