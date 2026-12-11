@@ -27,12 +27,36 @@ _FIRST_TERM_SNAPSHOTS = (
 )
 
 
+_FIRST_TERM_CHECKPOINT_TYPES = frozenset(
+    {
+        "first",
+        "first_student_terms",
+        "first_within_cohort",
+        "first_student_terms_within_cohort",
+    }
+)
+
+
+def is_first_term_checkpoint(checkpoint: object | None) -> bool:
+    """True when the checkpoint row is the student's first term.
+
+    Includes ``first`` and ``first_within_cohort``. ``nth`` counts only when
+    ``n`` is 0. A credit-threshold checkpoint can fall after term 1.
+    """
+    if checkpoint is None:
+        return False
+    type_ = getattr(checkpoint, "type_", None)
+    if type_ in _FIRST_TERM_CHECKPOINT_TYPES:
+        return True
+    return type_ == "nth" and getattr(checkpoint, "n", None) == 0
+
+
 def extra_snapshot_drop_cols(cfg: object | None = None) -> list[str]:
     """Checkpoint-relative extras: first-term snapshots, or incomplete year-1 program."""
     ckpt = getattr(getattr(cfg, "preprocessing", None), "checkpoint", None)
     type_ = getattr(ckpt, "type_", None)
     n = getattr(ckpt, "n", None)
-    if type_ == "first_within_cohort" or (type_ == "nth" and n == 0):
+    if is_first_term_checkpoint(ckpt):
         return list(_FIRST_TERM_SNAPSHOTS)
     if (
         type_ == "nth"
@@ -75,8 +99,8 @@ class BaseCleanup:
                 ``in_{num_credit_check}_creds`` features.
             num_credit_check: Credit threshold for masking ``in_N_creds`` features.
             cfg: Project config; first-term snapshots are dropped when the
-                checkpoint is ``first_within_cohort`` or ``nth`` with ``n=0``.
-                ``program_of_study_year_1`` is also dropped at 2 core terms.
+                checkpoint is the student's first term. ``program_of_study_year_1``
+                is also dropped at 2 core terms.
         """
         if num_credits_col in df.columns:
             credit_pattern = re.compile(rf"in_{num_credit_check}_creds")

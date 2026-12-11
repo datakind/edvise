@@ -20,12 +20,27 @@ from edvise.utils.data_cleaning import unique_elements_in_order
 
 LOGGER = logging.getLogger(__name__)
 
+_CUMULATIVE_PREFIXES = (
+    "cumsum_",
+    "cummin_",
+    "cummean_",
+    "cummax_",
+    "cumstd_",
+    "cumnum_",
+    "cumcount_",
+    "cumfrac_",
+)
 _FEATURE_FAMILY_RE = re.compile(
     rf"^(?:cumfrac_{NUM_COURSE_FEATURE_COL_PREFIX}_|cumfrac_num_|"
     rf"{FRAC_COURSE_FEATURE_COL_PREFIX}_|{NUM_COURSE_FEATURE_COL_PREFIX}_|"
-    r"cumsum_|cummin_|cummean_|cummax_|cumstd_|cumnum_|cumcount_|cumfrac_|"
-    r"frac_|num_)+"
+    + "|".join(_CUMULATIVE_PREFIXES)
+    + r"|frac_|num_)+"
 )
+
+
+def is_cumulative_feature(name: str) -> bool:
+    """True for running totals, means, and fractions (``cumsum_``, ``cumfrac_``, ...)."""
+    return name.startswith(_CUMULATIVE_PREFIXES)
 
 
 def feature_family(name: str) -> str:
