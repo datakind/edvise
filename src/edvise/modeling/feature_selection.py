@@ -22,7 +22,7 @@ LOGGER = logging.getLogger(__name__)
 MAX_INCOMPLETE_THRESHOLD = 0.2
 # A permuted column must cost at least this much ROC AUC to be kept. The mean
 # drop is not used: a long tail of unused columns pulls that mean toward zero.
-SHUFFLE_AUC_DROP_MIN = 0.001
+SHUFFLE_AUC_DROP_MIN = 0.01
 # feature_family strips cummax_ and leaves the credit-window prefix in place.
 _TOOK_COURSE_RE = re.compile(r"^(?:in_\d+_creds_)?took_(?=course_id_)")
 # Compared together so 0/1 matches True/False. Kept separate from labels so "1" is not a copy of 1.
