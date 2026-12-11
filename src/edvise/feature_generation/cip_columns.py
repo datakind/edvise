@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable, Sequence
 
 import pandas as pd
+
+from edvise.utils.data_cleaning import convert_to_snake_case
 
 from .column_names import CourseInputColumns
 
@@ -14,7 +17,20 @@ LOGGER = logging.getLogger(__name__)
 # Matches full CIP codes (e.g. 52.0301, 24.01) used by extract_short_cip_code.
 CIP_LIKE_PATTERN = re.compile(r"^\d[\d.]+$")
 
+# Matches integer-like CIP codes serialized as floats (e.g. "131202.0" or "13.0").
+_FLOAT_CIP_SUFFIX_RE = re.compile(r"^(\d+)\.0+$")
+# Matches 6-digit CIP codes without a dot (e.g. "131202" -> "13.1202").
+_SIX_DIGIT_CIP_RE = re.compile(r"^(\d{2})(\d{4})$")
+
 DEFAULT_MIN_CIP_FRACTION = 0.05
+
+PROGRAM_OF_STUDY_ONE_HOT_SOURCE_COLS: tuple[str, ...] = (
+    "term_program_of_study",
+    "term_program_of_study_area",
+    "program_of_study_term_1",
+    "program_of_study_year_1",
+    "declared_major_at_entry",
+)
 
 
 def _has_col(df: pd.DataFrame, col: str | None) -> bool:
@@ -106,3 +122,77 @@ def resolve_term_program_of_study_source(
             return col
         warn_non_cip_program_column(df, col, role=role, logger=logger)
     return None
+
+
+def normalize_program_of_study_value(value: object) -> str | None:
+    """
+    Canonicalize a program-of-study value into a snake_case column-name suffix.
+
+    Handles CIP formatting variants (``"131202.0"``, ``"131202"``, and ``"13.1202"``
+    all normalize to ``"13_1202"``) as well as free-text majors (e.g.
+    ``"Nursing - BS"`` and ``"Nursing (BS)"`` both normalize to ``"nursing_bs"``).
+    Returns ``None`` for missing or blank values.
+    """
+    if value is None or pd.isna(value):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    float_match = _FLOAT_CIP_SUFFIX_RE.match(text)
+    if float_match:
+        text = float_match.group(1)
+    six_digit_match = _SIX_DIGIT_CIP_RE.match(text)
+    if six_digit_match:
+        text = f"{six_digit_match.group(1)}.{six_digit_match.group(2)}"
+    normalized = convert_to_snake_case(text)
+    return normalized or None
+
+
+def program_of_study_one_hot_cols(
+    columns: Iterable[str],
+    *,
+    sources: Sequence[str] = PROGRAM_OF_STUDY_ONE_HOT_SOURCE_COLS,
+) -> list[str]:
+    """Return column names matching program-of-study one-hot prefixes for ``sources``."""
+    valid_sources = [s for s in sources if s in PROGRAM_OF_STUDY_ONE_HOT_SOURCE_COLS]
+    if not valid_sources:
+        return []
+    prefixes = tuple(f"{s}_is_" for s in valid_sources)
+    return [col for col in columns if col.startswith(prefixes)]
+
+
+def one_hot_encode_program_of_study_columns(
+    df: pd.DataFrame,
+    *,
+    cols: Sequence[str] = PROGRAM_OF_STUDY_ONE_HOT_SOURCE_COLS,
+) -> pd.DataFrame:
+    """
+    One-hot encode program-of-study categorical columns into nullable boolean columns.
+
+    For each present column ``<col>``:
+    - Normalizes values via :func:`normalize_program_of_study_value`.
+    - Emits ``<col>_is_<val>`` via :func:`pandas.get_dummies` (nullable ``"boolean"``
+      dtype, ``False`` where null).
+    - Emits ``<col>_is_missing`` (nullable ``"boolean"`` dtype, ``True`` where null).
+
+    Keeping nulls as ``False`` plus a single ``_is_missing`` indicator avoids
+    dropping every program column on schools exceeding ``MAX_INCOMPLETE_THRESHOLD``
+    and avoids duplicate ``*_missing_flag`` columns during imputation.
+    """
+    frames: list[pd.DataFrame] = []
+    for col in cols:
+        if col not in df.columns:
+            continue
+        normalized = df[col].map(normalize_program_of_study_value).astype("string")
+        dummies = pd.get_dummies(
+            normalized,
+            prefix=col,
+            prefix_sep="_is_",
+            dummy_na=False,
+            dtype="boolean",
+        )
+        dummies[f"{col}_is_missing"] = normalized.isna().astype("boolean")
+        frames.append(dummies)
+    if not frames:
+        return df
+    return pd.concat([df, *frames], axis=1)

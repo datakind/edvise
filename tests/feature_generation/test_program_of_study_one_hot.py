@@ -1,0 +1,273 @@
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+
+from edvise.dataio.read import read_features_table
+from edvise.feature_generation.cip_columns import (
+    normalize_program_of_study_value,
+    one_hot_encode_program_of_study_columns,
+)
+from edvise.model_prep.cleanup_features import PDPCleanup
+from edvise.modeling.feature_selection import select_features
+from edvise.modeling.h2o_ml.imputation import SklearnImputerWrapper
+from edvise.modeling.inference import (
+    _get_mapped_feature_name,
+    is_feature_defined_in_table,
+)
+from edvise.scripts.predictions_h2o import (
+    _backfill_missing_program_one_hot_cols,
+    align_features,
+)
+
+
+class TestNormalizeProgramOfStudyValue:
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("131202.0", "13_1202"),
+            ("131202", "13_1202"),
+            ("13.1202", "13_1202"),
+            ("13.0", "13"),
+            ("13", "13"),
+            ("52.03", "52_03"),
+            ("Nursing - BS", "nursing_bs"),
+            ("Nursing (BS)", "nursing_bs"),
+            ("  Business Admin  ", "business_admin"),
+        ],
+    )
+    def test_canonicalizes_cip_and_free_text(self, raw: str, expected: str) -> None:
+        assert normalize_program_of_study_value(raw) == expected
+
+    @pytest.mark.parametrize("raw", [None, pd.NA, float("nan"), "", "   "])
+    def test_returns_none_for_missing_or_blank(self, raw: object) -> None:
+        assert normalize_program_of_study_value(raw) is None
+
+
+class TestOneHotEncodeProgramOfStudyColumns:
+    def test_merges_cip_variants_into_single_column(self) -> None:
+        df = pd.DataFrame(
+            {
+                "term_program_of_study": ["131202.0", "131202", "13.1202", "52.0301"],
+            }
+        )
+        out = one_hot_encode_program_of_study_columns(df)
+
+        assert "term_program_of_study_is_13_1202" in out.columns
+        assert "term_program_of_study_is_52_0301" in out.columns
+        assert "term_program_of_study_is_missing" in out.columns
+        assert out["term_program_of_study_is_13_1202"].tolist() == [
+            True,
+            True,
+            True,
+            False,
+        ]
+        assert out["term_program_of_study_is_52_0301"].tolist() == [
+            False,
+            False,
+            False,
+            True,
+        ]
+        assert out["term_program_of_study_is_missing"].tolist() == [
+            False,
+            False,
+            False,
+            False,
+        ]
+        assert str(out["term_program_of_study_is_13_1202"].dtype) == "boolean"
+
+    def test_merges_free_text_punctuation_variants_without_duplicates(self) -> None:
+        df = pd.DataFrame(
+            {
+                "declared_major_at_entry": [
+                    "Nursing - BS",
+                    "Nursing (BS)",
+                    "Computer Science",
+                ],
+            }
+        )
+        out = one_hot_encode_program_of_study_columns(df)
+
+        assert out.columns.is_unique
+        assert "declared_major_at_entry_is_nursing_bs" in out.columns
+        assert "declared_major_at_entry_is_computer_science" in out.columns
+        assert out["declared_major_at_entry_is_nursing_bs"].tolist() == [
+            True,
+            True,
+            False,
+        ]
+
+    def test_all_null_column_emits_only_is_missing(self) -> None:
+        df = pd.DataFrame(
+            {
+                "term_program_of_study": pd.Series([pd.NA, None, ""], dtype="object"),
+            }
+        )
+        out = one_hot_encode_program_of_study_columns(df)
+
+        one_hot_cols = [
+            c for c in out.columns if c.startswith("term_program_of_study_is_")
+        ]
+        assert one_hot_cols == ["term_program_of_study_is_missing"]
+        assert out["term_program_of_study_is_missing"].tolist() == [True, True, True]
+
+    def test_high_missingness_survives_feature_selection_and_sparse_dropped(self) -> None:
+        # 52% missing (> MAX_INCOMPLETE_THRESHOLD=0.2), 1 common program, 1 rare (<1%)
+        n_total = 200
+        programs = (
+            [pd.NA] * 104  # 52% missing
+            + ["13.1202"] * 95  # 47.5%
+            + ["99.9999"] * 1  # 0.5% (< 1% -> dropped by low variance)
+        )
+        df = pd.DataFrame(
+            {
+                "student_id": [f"s{i}" for i in range(n_total)],
+                "term_program_of_study": programs,
+            }
+        )
+        encoded = one_hot_encode_program_of_study_columns(df).drop(
+            columns=["term_program_of_study"]
+        )
+        selected = select_features(
+            encoded,
+            non_feature_cols=["student_id"],
+            collinear_threshold=None,
+        )
+
+        assert "term_program_of_study_is_13_1202" in selected.columns
+        assert "term_program_of_study_is_missing" in selected.columns
+        assert "term_program_of_study_is_99_9999" not in selected.columns
+
+
+class TestCleanupAndInferenceAlignment:
+    def test_early_checkpoint_drops_snapshot_one_hot_columns(self) -> None:
+        cfg = SimpleNamespace(
+            preprocessing=SimpleNamespace(
+                checkpoint=SimpleNamespace(type_="first_within_cohort", n=None)
+            )
+        )
+        df = pd.DataFrame(
+            {
+                "student_id": ["s1"],
+                "program_of_study_term_1": ["13.1202"],
+                "program_of_study_term_1_is_13_1202": pd.Series(
+                    [True], dtype="boolean"
+                ),
+                "program_of_study_term_1_is_missing": pd.Series(
+                    [False], dtype="boolean"
+                ),
+                "term_program_of_study": ["13.1202"],
+                "term_program_of_study_is_13_1202": pd.Series([True], dtype="boolean"),
+            }
+        )
+        cleaned = PDPCleanup().clean_up_labeled_dataset_cols_and_vals(df, cfg=cfg)
+
+        assert "program_of_study_term_1" not in cleaned.columns
+        assert "program_of_study_term_1_is_13_1202" not in cleaned.columns
+        assert "program_of_study_term_1_is_missing" not in cleaned.columns
+        # Shared BaseCleanup keeps raw term_program_of_study for legacy inference models
+        assert "term_program_of_study" in cleaned.columns
+        assert "term_program_of_study_is_13_1202" in cleaned.columns
+
+    def test_backfill_handles_missing_training_program_and_ignores_unseen(self) -> None:
+        df_train = pd.DataFrame(
+            {
+                "term_program_of_study_is_13_1202": pd.Series(
+                    [True, False, False], dtype="boolean"
+                ),
+                "term_program_of_study_is_52_0301": pd.Series(
+                    [False, True, False], dtype="boolean"
+                ),
+                "term_program_of_study_is_missing": pd.Series(
+                    [False, False, True], dtype="boolean"
+                ),
+            }
+        )
+        imp = SklearnImputerWrapper()
+        imp.fit(df_train)
+
+        # Inference cohort has an unseen program (24_0101) and is missing 52_0301
+        df_inf = pd.DataFrame(
+            {
+                "student_id": ["s1", "s2"],
+                "term_program_of_study_is_13_1202": pd.Series(
+                    [True, False], dtype="boolean"
+                ),
+                "term_program_of_study_is_24_0101": pd.Series(
+                    [False, True], dtype="boolean"
+                ),
+                "term_program_of_study_is_missing": pd.Series(
+                    [False, False], dtype="boolean"
+                ),
+            }
+        )
+        df_inf_aligned = _backfill_missing_program_one_hot_cols(
+            df_inf, imp.input_feature_names
+        )
+        transformed = imp.transform(df_inf_aligned)
+        features_df, _ = align_features(
+            transformed, list(df_train.columns), "student_id"
+        )
+
+        assert "term_program_of_study_is_52_0301" in features_df.columns
+        assert features_df["term_program_of_study_is_52_0301"].tolist() == [
+            False,
+            False,
+        ]
+        assert "term_program_of_study_is_24_0101" not in features_df.columns
+
+    def test_backfill_does_not_fill_non_program_missing_columns(self) -> None:
+        df_inf = pd.DataFrame({"term_program_of_study_is_13_1202": [True]})
+        out = _backfill_missing_program_one_hot_cols(
+            df_inf,
+            ["term_program_of_study_is_13_1202", "term_is_pre_cohort"],
+        )
+        assert "term_is_pre_cohort" not in out.columns
+
+
+class TestFeaturesTableEntries:
+    @pytest.mark.parametrize(
+        ("col", "expected_name"),
+        [
+            ("term_program_of_study_is_13_1202", "term program of study is '13 1202'"),
+            ("term_program_of_study_is_missing", "term program of study is missing"),
+            (
+                "term_program_of_study_area_is_13",
+                "term program of study area is '13'",
+            ),
+            (
+                "term_program_of_study_area_is_missing",
+                "term program of study area is missing",
+            ),
+            (
+                "program_of_study_term_1_is_52_0301",
+                "program of study term 1 is '52 0301'",
+            ),
+            (
+                "program_of_study_term_1_is_missing",
+                "program of study term 1 is missing",
+            ),
+            (
+                "program_of_study_year_1_is_52_0301",
+                "program of study year 1 is '52 0301'",
+            ),
+            (
+                "program_of_study_year_1_is_missing",
+                "program of study year 1 is missing",
+            ),
+            (
+                "declared_major_at_entry_is_nursing_bs",
+                "declared major at entry is 'nursing bs'",
+            ),
+            (
+                "declared_major_at_entry_is_missing",
+                "declared major at entry is missing",
+            ),
+        ],
+    )
+    def test_all_program_one_hot_features_defined_in_table(
+        self, col: str, expected_name: str
+    ) -> None:
+        ft = read_features_table("shared/assets/features_table.toml")
+        assert is_feature_defined_in_table(col, ft)
+        assert _get_mapped_feature_name(col, ft) == expected_name

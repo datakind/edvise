@@ -225,6 +225,7 @@ class StudentTermAddFeatureSpec:
     student_rate_vs_section_fractions: bool = True
     program_change_from_prior_term: bool = True
     term_degree_changed_prev_term: bool = True
+    program_of_study_one_hot: bool = True
 
     @classmethod
     def all(cls) -> StudentTermAddFeatureSpec:

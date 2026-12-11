@@ -14,6 +14,7 @@ import typing as t
 
 import pandas as pd
 
+from edvise.feature_generation.cip_columns import program_of_study_one_hot_cols
 from edvise.utils.drop_columns_safely import drop_columns_safely
 
 LOGGER = logging.getLogger(__name__)
@@ -84,8 +85,13 @@ class BaseCleanup:
                 if credit_pattern.search(col):
                     df[col] = df[col].mask(df[num_credits_col] < num_credit_check)
 
+        snapshot_drops = extra_snapshot_drop_cols(cfg)
+        snapshot_one_hot_drops = program_of_study_one_hot_cols(
+            df.columns, sources=snapshot_drops
+        )
         df = drop_columns_safely(
-            df, cols_to_drop=self.cols_to_drop + extra_snapshot_drop_cols(cfg)
+            df,
+            cols_to_drop=self.cols_to_drop + snapshot_drops + snapshot_one_hot_drops,
         )
 
         df = df.assign(

@@ -35,7 +35,12 @@ from edvise.utils.academic_terms import (
 )
 from edvise.dataio.read import read_config, read_parquet
 from edvise.dataio.write import write_parquet
+from edvise.feature_generation.cip_columns import (
+    PROGRAM_OF_STUDY_ONE_HOT_SOURCE_COLS,
+    program_of_study_one_hot_cols,
+)
 from edvise.model_prep import cleanup_features as cleanup, training_params
+from edvise.utils.drop_columns_safely import drop_columns_safely
 from edvise.model_prep.target_associations import (
     compute_mutual_infos,
     compute_spearman_corrs,
@@ -134,9 +139,18 @@ class ModelPrepTask:
         return df_labeled
 
     def cleanup_features(self, df_labeled: pd.DataFrame) -> pd.DataFrame:
-        return self.cleaner.clean_up_labeled_dataset_cols_and_vals(
+        df = self.cleaner.clean_up_labeled_dataset_cols_and_vals(
             df_labeled, cfg=self.cfg
         )
+        # Drop raw categorical program columns at training time once their one-hot
+        # columns are present. Kept out of shared BaseCleanup so inf_prep preserves
+        # them for previously trained models that still expect the raw categorical.
+        raw_program_drops = [
+            col
+            for col in PROGRAM_OF_STUDY_ONE_HOT_SOURCE_COLS
+            if program_of_study_one_hot_cols(df.columns, sources=(col,))
+        ]
+        return drop_columns_safely(df, cols_to_drop=raw_program_drops)
 
     def apply_dataset_splits(self, df: pd.DataFrame) -> pd.DataFrame:
         preprocessing_cfg = self.cfg.preprocessing

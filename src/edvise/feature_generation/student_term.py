@@ -7,7 +7,10 @@ import pandas as pd
 
 from edvise.utils.data_cleaning import convert_to_snake_case
 from . import constants, term, shared
-from .cip_columns import resolve_term_program_of_study_source
+from .cip_columns import (
+    one_hot_encode_program_of_study_columns,
+    resolve_term_program_of_study_source,
+)
 from .feature_dependencies import (
     MULTICOL_GRADE_COLUMNS,
     SECTION_STUDENT_FRACTION_COLUMNS,
@@ -435,6 +438,8 @@ def add_features(
                 student_id_cols=[cols.student_id],
             )
         )
+    if s.program_of_study_one_hot:
+        out = one_hot_encode_program_of_study_columns(out)
     return out
 
 

@@ -27,8 +27,35 @@ import h2o
 from h2o.estimators.estimator_base import H2OEstimator
 
 from edvise import modeling, dataio
+from edvise.feature_generation.cip_columns import program_of_study_one_hot_cols
 from edvise.modeling.h2o_ml import utils as h2o_utils
 from edvise.modeling import drift_detection, inference
+
+
+def _backfill_missing_program_one_hot_cols(
+    df: pd.DataFrame,
+    expected_features: t.Sequence[str] | None,
+) -> pd.DataFrame:
+    """Backfill training-time program-of-study one-hot columns absent in inference data."""
+    if not expected_features:
+        return df
+    missing = [
+        col
+        for col in program_of_study_one_hot_cols(expected_features)
+        if col not in df.columns
+    ]
+    if not missing:
+        return df
+    logging.info(
+        "Backfilling %d missing program-of-study one-hot columns with False for inference: %s",
+        len(missing),
+        missing,
+    )
+    filler = pd.DataFrame(
+        {col: pd.Series(False, index=df.index, dtype="boolean") for col in missing},
+        index=df.index,
+    )
+    return pd.concat([df, filler], axis=1)
 
 
 class RunType(str, Enum):
@@ -307,6 +334,7 @@ def run_predictions(
         )
 
     # ----- Impute & align for predictions -----
+    df_test = _backfill_missing_program_one_hot_cols(df_test, imp.input_feature_names)
     df_test_imp = imp.transform(df_test)
 
     features_df, unique_ids = align_features(

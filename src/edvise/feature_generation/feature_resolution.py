@@ -272,6 +272,7 @@ def resolve_student_term_add_feature_spec(
         student_rate_vs_section_fractions=bool(section_enrolled and g),
         program_change_from_prior_term=bool(has_term_prog and term_on),
         term_degree_changed_prev_term=bool(has_term_degree and term_on),
+        program_of_study_one_hot=True,
     )
 
 
