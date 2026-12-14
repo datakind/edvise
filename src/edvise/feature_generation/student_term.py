@@ -8,6 +8,7 @@ import pandas as pd
 from edvise.utils.data_cleaning import convert_to_snake_case
 from . import constants, term, shared
 from .cip_columns import (
+    canonicalize_cip_program_columns,
     one_hot_encode_program_of_study_columns,
     resolve_term_program_of_study_source,
 )
@@ -324,6 +325,8 @@ def add_features(
             "student_certificates requires year_of_enrollment_at_cohort_inst in the same run"
         )
     LOGGER.info("adding student-term features ...")
+    if s.program_of_study_one_hot:
+        df = canonicalize_cip_program_columns(df)
     nc_prefix = constants.NUM_COURSE_FEATURE_COL_PREFIX
     fc_prefix = constants.FRAC_COURSE_FEATURE_COL_PREFIX
     batch1: dict[str, t.Any] = {}

@@ -5,9 +5,12 @@ import pytest
 
 from edvise.dataio.read import read_features_table
 from edvise.feature_generation.cip_columns import (
+    canonical_cip_code,
+    canonicalize_cip_program_columns,
     normalize_program_of_study_value,
     one_hot_encode_program_of_study_columns,
 )
+from edvise.feature_generation.shared import extract_short_cip_code
 from edvise.model_prep.cleanup_features import PDPCleanup
 from edvise.modeling.feature_selection import select_features
 from edvise.modeling.h2o_ml.imputation import SklearnImputerWrapper
@@ -31,6 +34,11 @@ class TestNormalizeProgramOfStudyValue:
             ("13.0", "13"),
             ("13", "13"),
             ("52.03", "52_03"),
+            ("30104.0", "03_0104"),
+            ("30104", "03_0104"),
+            ("03.0104", "03_0104"),
+            ("10102.0", "01_0102"),
+            ("3.0104", "03_0104"),
             ("Nursing - BS", "nursing_bs"),
             ("Nursing (BS)", "nursing_bs"),
             ("  Business Admin  ", "business_admin"),
@@ -45,6 +53,40 @@ class TestNormalizeProgramOfStudyValue:
 
 
 class TestOneHotEncodeProgramOfStudyColumns:
+    def test_pads_leading_zero_cip_variants_into_one_column(self) -> None:
+        df = pd.DataFrame(
+            {"term_program_of_study": ["30104.0", "30104", "03.0104", "52.0301"]}
+        )
+        out = one_hot_encode_program_of_study_columns(df)
+
+        assert "term_program_of_study_is_03_0104" in out.columns
+        assert "term_program_of_study_is_30104" not in out.columns
+        assert out["term_program_of_study_is_03_0104"].tolist() == [
+            True,
+            True,
+            True,
+            False,
+        ]
+
+    def test_canonical_cip_restores_area_from_leading_zero_codes(self) -> None:
+        assert canonical_cip_code("30104.0") == "03.0104"
+        df = canonicalize_cip_program_columns(
+            pd.DataFrame({"term_program_of_study": ["30104.0", "520301.0", pd.NA]})
+        )
+        assert df["term_program_of_study"].tolist()[:2] == ["03.0104", "52.0301"]
+        assert extract_short_cip_code(df["term_program_of_study"]).tolist()[:2] == [
+            "03",
+            "52",
+        ]
+        family = canonicalize_cip_program_columns(
+            pd.DataFrame({"term_program_of_study": ["13.0", "13"]})
+        )
+        assert family["term_program_of_study"].tolist() == ["13.0", "13.0"]
+        assert extract_short_cip_code(family["term_program_of_study"]).tolist() == [
+            "13",
+            "13",
+        ]
+
     def test_merges_cip_variants_into_single_column(self) -> None:
         df = pd.DataFrame(
             {
@@ -137,6 +179,27 @@ class TestOneHotEncodeProgramOfStudyColumns:
         assert "term_program_of_study_is_13_1202" in selected.columns
         assert "term_program_of_study_is_missing" in selected.columns
         assert "term_program_of_study_is_99_9999" not in selected.columns
+
+    def test_programs_below_two_percent_support_are_dropped(self) -> None:
+        programs = ["13.1202"] * 91 + ["52.0301"] * 8 + ["26.0101"] * 1
+        df = pd.DataFrame(
+            {
+                "student_id": [f"s{i}" for i in range(len(programs))],
+                "term_program_of_study": programs,
+            }
+        )
+        encoded = one_hot_encode_program_of_study_columns(df).drop(
+            columns=["term_program_of_study"]
+        )
+        selected = select_features(
+            encoded,
+            non_feature_cols=["student_id"],
+            collinear_threshold=None,
+        )
+
+        assert "term_program_of_study_is_13_1202" in selected.columns
+        assert "term_program_of_study_is_52_0301" in selected.columns
+        assert "term_program_of_study_is_26_0101" not in selected.columns
 
 
 class TestCleanupAndInferenceAlignment:
@@ -242,6 +305,10 @@ class TestFeaturesTableEntries:
             (
                 "program_of_study_term_1_is_52_0301",
                 "program of study term 1 is '52 0301'",
+            ),
+            (
+                "program_of_study_term_1_is_03_0104",
+                "program of study term 1 is '03 0104'",
             ),
             (
                 "program_of_study_term_1_is_missing",

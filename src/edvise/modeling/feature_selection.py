@@ -12,6 +12,9 @@ LOGGER = logging.getLogger(__name__)
 # Max fraction of nulls allowed when keeping a feature. Config may set a stricter
 # (lower) value; values above this cap are clamped for feature selection.
 MAX_INCOMPLETE_THRESHOLD = 0.2
+# Program one-hot columns below this share of True rows are dropped before
+# variance and collinearity screening. Missing-program flags are kept.
+MIN_PROGRAM_ONE_HOT_SUPPORT = 0.02
 # Compared together so 0/1 matches True/False. Kept separate from labels so "1" is not a copy of 1.
 _NUMBER_OR_BOOL = ("number", "boolean")
 _CATEGORICAL = ("string", "category", "object")
@@ -67,6 +70,7 @@ def select_features(
     screened = (
         df.drop(columns=non_feature_cols + force_include_cols)
         .pipe(drop_incomplete_features, threshold=incomplete_threshold)
+        .pipe(drop_sparse_program_one_hot_features)
         .pipe(drop_low_variance_features)
     )
     keep = set(screened.columns)
@@ -125,6 +129,28 @@ def drop_incomplete_features(
         incomplete_cols,
         empty=f"no features found with a fraction of null values >= {threshold}",
         found="dropping %s incomplete features: %s",
+    )
+
+
+def drop_sparse_program_one_hot_features(
+    df: pd.DataFrame,
+    *,
+    min_support: float = MIN_PROGRAM_ONE_HOT_SUPPORT,
+) -> pd.DataFrame:
+    """Drop program-of-study one-hot columns whose True share is below ``min_support``."""
+    from edvise.feature_generation.cip_columns import program_of_study_one_hot_cols
+
+    drop_columns = [
+        col
+        for col in program_of_study_one_hot_cols(df.columns)
+        if not col.endswith("_is_missing")
+        and float(df[col].fillna(False).astype(bool).mean()) < min_support
+    ]
+    return _drop_logged(
+        df,
+        drop_columns,
+        empty=f"no program one-hot features below support {min_support}",
+        found="dropping %s sparse program one-hot features: %s",
     )
 
 

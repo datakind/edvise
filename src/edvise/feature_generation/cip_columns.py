@@ -19,8 +19,12 @@ CIP_LIKE_PATTERN = re.compile(r"^\d[\d.]+$")
 
 # Matches integer-like CIP codes serialized as floats (e.g. "131202.0" or "13.0").
 _FLOAT_CIP_SUFFIX_RE = re.compile(r"^(\d+)\.0+$")
-# Matches 6-digit CIP codes without a dot (e.g. "131202" -> "13.1202").
-_SIX_DIGIT_CIP_RE = re.compile(r"^(\d{2})(\d{4})$")
+_CIP_DIGITS_RE = re.compile(r"^\d+(?:\.\d+)*$")
+_CIP_PROGRAM_COLS: tuple[str, ...] = (
+    "term_program_of_study",
+    "program_of_study_term_1",
+    "program_of_study_year_1",
+)
 
 DEFAULT_MIN_CIP_FRACTION = 0.05
 
@@ -124,14 +128,13 @@ def resolve_term_program_of_study_source(
     return None
 
 
-def normalize_program_of_study_value(value: object) -> str | None:
+def canonical_cip_code(value: object) -> str | None:
     """
-    Canonicalize a program-of-study value into a snake_case column-name suffix.
+    Return a CIP code in dotted form, restoring leading zeros lost in float storage.
 
-    Handles CIP formatting variants (``"131202.0"``, ``"131202"``, and ``"13.1202"``
-    all normalize to ``"13_1202"``) as well as free-text majors (e.g.
-    ``"Nursing - BS"`` and ``"Nursing (BS)"`` both normalize to ``"nursing_bs"``).
-    Returns ``None`` for missing or blank values.
+    ``"131202.0"``, ``"131202"``, and ``"13.1202"`` become ``"13.1202"``.
+    ``"30104.0"`` becomes ``"03.0104"``. Returns ``None`` when ``value`` is missing
+    or is not a numeric CIP code.
     """
     if value is None or pd.isna(value):
         return None
@@ -141,10 +144,61 @@ def normalize_program_of_study_value(value: object) -> str | None:
     float_match = _FLOAT_CIP_SUFFIX_RE.match(text)
     if float_match:
         text = float_match.group(1)
-    six_digit_match = _SIX_DIGIT_CIP_RE.match(text)
-    if six_digit_match:
-        text = f"{six_digit_match.group(1)}.{six_digit_match.group(2)}"
-    normalized = convert_to_snake_case(text)
+    if _CIP_DIGITS_RE.fullmatch(text) is None:
+        return None
+    if "." in text:
+        left, _, right = text.partition(".")
+        if len(left) == 1:
+            left = left.zfill(2)
+        return f"{left}.{right}" if right else f"{left}.0"
+    digits = text
+    if len(digits) == 1:
+        digits = digits.zfill(2)
+    elif len(digits) == 3:
+        digits = digits.zfill(4)
+    elif len(digits) == 5:
+        digits = digits.zfill(6)
+    if len(digits) == 2:
+        # Keep a decimal so extract_short_cip_code can read the 2-digit area.
+        return f"{digits}.0"
+    if len(digits) == 4:
+        return f"{digits[:2]}.{digits[2:]}"
+    if len(digits) == 6:
+        return f"{digits[:2]}.{digits[2:]}"
+    return digits
+
+
+def canonicalize_cip_program_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Rewrite CIP program columns to dotted form before area and change features."""
+    updates: dict[str, pd.Series] = {}
+    for col in _CIP_PROGRAM_COLS:
+        if col not in df.columns:
+            continue
+        canonical = df[col].map(canonical_cip_code)
+        updates[col] = canonical.where(canonical.notna(), df[col]).astype("string")
+    if not updates:
+        return df
+    return df.assign(**updates)
+
+
+def normalize_program_of_study_value(value: object) -> str | None:
+    """
+    Canonicalize a program-of-study value into a snake_case column-name suffix.
+
+    Handles CIP formatting variants (``"131202.0"``, ``"131202"``, and ``"13.1202"``
+    all normalize to ``"13_1202"``; ``"30104.0"`` normalizes to ``"03_0104"``) as
+    well as free-text majors (e.g. ``"Nursing - BS"`` and ``"Nursing (BS)"`` both
+    normalize to ``"nursing_bs"``). Returns ``None`` for missing or blank values.
+    """
+    if value is None or pd.isna(value):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    canonical = canonical_cip_code(text)
+    if canonical is not None and canonical.endswith(".0"):
+        canonical = canonical[:-2]
+    normalized = convert_to_snake_case(canonical if canonical is not None else text)
     return normalized or None
 
 
