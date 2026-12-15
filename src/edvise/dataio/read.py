@@ -322,13 +322,18 @@ def read_raw_pdp_course_data(
         spark_session=spark_session,
         **kwargs,
     )
+    course_converter = (
+        _course_identifiers_before_converter(converter_func)
+        if schema is not None
+        else converter_func
+    )
     last_error: t.Optional[Exception] = None
     for fmt in formats:
         try:
             return _prepare_loaded_df(
                 loaded,
                 schema=schema,
-                converter_func=converter_func,
+                converter_func=course_converter,
                 dttm_format=fmt,
                 string_cols_to_uppercase=("academic_term",),
                 datetime_cols=("course_begin_date", "course_end_date"),
@@ -439,7 +444,11 @@ def read_raw_es_course_data(
         table_path=table_path,
         file_path=file_path,
         schema=schema,
-        converter_func=converter_func,
+        converter_func=(
+            _course_identifiers_before_converter(converter_func)
+            if schema is not None
+            else converter_func
+        ),
         spark_session=spark_session,
         dttm_format=dttm_format,
         datetime_cols=("course_begin_date", "course_end_date"),
@@ -501,6 +510,31 @@ def read_raw_es_cohort_data(
         ),
         **kwargs,  # type: ignore
     )
+
+
+def _course_identifiers_before_converter(
+    converter_func: t.Optional[t.Callable[[pd.DataFrame], pd.DataFrame]],
+) -> t.Callable[[pd.DataFrame], pd.DataFrame]:
+    """Drop empty course identifiers, then run a school converter when one exists.
+
+    School ``dataio`` converters still run. They see only rows that already have
+    ``course_prefix`` and ``course_number``. Schema validation applies the same
+    helper again, which returns immediately when the frame is already clean.
+    """
+
+    def _convert(df: pd.DataFrame) -> pd.DataFrame:
+        df = utils.data_cleaning.drop_course_rows_missing_identifiers(df)
+        if converter_func is not None:
+            df = converter_func(df)
+        return df
+
+    school_name = getattr(converter_func, "__name__", "converter")
+    _convert.__name__ = (
+        "drop_course_rows_missing_identifiers"
+        if converter_func is None
+        else f"drop_course_rows_missing_identifiers_then_{school_name}"
+    )
+    return _convert
 
 
 def _maybe_convert_maybe_validate_data(
