@@ -634,7 +634,19 @@ class TrainingConfig(pyd.BaseModel):
             "'fixed' uses classification_threshold as-is. "
             "'youden_j' selects the multiple of 0.05 on the validation split that maximizes "
             "Youden's J (TPR - FPR) after calibration (when enabled), then applies that "
-            "resolved threshold to all splits and inference."
+            "resolved threshold to all splits and inference. Falls back to 'fixed' when "
+            "either validation class has fewer than "
+            "classification_threshold_min_class_count examples."
+        ),
+    )
+    classification_threshold_min_class_count: int = pyd.Field(
+        default=1000,
+        ge=1,
+        description=(
+            "Minimum number of positive and negative examples required on the validation "
+            "split before classification_threshold_strategy='youden_j' will optimize. "
+            "If either class count is below this value, the configured "
+            "classification_threshold is used instead. Default is 1000."
         ),
     )
 

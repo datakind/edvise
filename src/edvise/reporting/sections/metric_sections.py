@@ -92,8 +92,8 @@ def register_metric_sections(card, registry):
         # Try to get threshold + selection strategy from MLflow run params first
         threshold = None
         strategy = None
-        youden_j = None
         selection_split = None
+        fallback_reason = None
         try:
             if hasattr(card, "run_id") and card.run_id:
                 run = card.client.get_run(card.run_id)
@@ -101,9 +101,10 @@ def register_metric_sections(card, registry):
                 if "classification_threshold" in params:
                     threshold = float(params["classification_threshold"])
                 strategy = params.get("classification_threshold_strategy")
-                if "classification_threshold_youden_j" in params:
-                    youden_j = float(params["classification_threshold_youden_j"])
                 selection_split = params.get("classification_threshold_selection_split")
+                fallback_reason = params.get(
+                    "classification_threshold_fallback_reason"
+                )
         except Exception:
             pass
 
@@ -121,22 +122,18 @@ def register_metric_sections(card, registry):
         # Format using existing model-card threshold formatter
         threshold_display = card.format.format_threshold(threshold)
 
+        # Stakeholder-friendly wording only when Youden-J actually optimized
         selection_note = ""
-        if strategy == "youden_j":
-            from edvise.modeling.h2o_ml.utils import (
-                CLASSIFICATION_THRESHOLD_GRID_STEP,
-            )
-
-            split_txt = selection_split or "validate"
-            j_txt = (
-                f" (Youden's J={card.format.format_threshold(youden_j)})"
-                if isinstance(youden_j, float)
-                else ""
+        if strategy == "youden_j" and not fallback_reason:
+            split_txt = (
+                "validation"
+                if selection_split in (None, "validate")
+                else selection_split
             )
             selection_note = (
                 f"{card.format.indent_level(2)}- This cutoff was selected automatically "
-                f"on the {split_txt} split by maximizing Youden's J (TPR - FPR)"
-                f"{j_txt}, searching multiples of {CLASSIFICATION_THRESHOLD_GRID_STEP}.\n"
+                f"on the {split_txt} data to balance identifying students who need "
+                f"support against incorrectly flagging students who do not.\n"
             )
 
         threshold_note = (

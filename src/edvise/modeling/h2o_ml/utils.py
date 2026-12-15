@@ -36,6 +36,8 @@ ClassificationThresholdStrategy = t.Literal["fixed", "youden_j"]
 VALID_CLASSIFICATION_THRESHOLD_STRATEGIES = frozenset({"fixed", "youden_j"})
 DEFAULT_CLASSIFICATION_THRESHOLD = 0.5
 CLASSIFICATION_THRESHOLD_GRID_STEP = 0.05
+# Minimum positives and negatives on the selection split before Youden-J is trusted.
+DEFAULT_CLASSIFICATION_THRESHOLD_MIN_CLASS_COUNT = 1000
 
 from . import evaluation  # noqa: E402
 from . import imputation  # noqa: E402
@@ -404,6 +406,9 @@ def log_h2o_experiment(
     imputer: t.Optional[imputation.SklearnImputerWrapper] = None,
     classification_threshold: float = 0.5,
     classification_threshold_strategy: t.Literal["fixed", "youden_j"] = "fixed",
+    classification_threshold_min_class_count: int = (
+        DEFAULT_CLASSIFICATION_THRESHOLD_MIN_CLASS_COUNT
+    ),
     full_dataset_df: t.Optional[pd.DataFrame] = None,
 ) -> pd.DataFrame:
     """
@@ -422,6 +427,8 @@ def log_h2o_experiment(
         imputer: Optional sklearn imputer wrapper.
         classification_threshold: Fixed cutoff or Youden-J fallback. Default is 0.5.
         classification_threshold_strategy: ``fixed`` or ``youden_j``.
+        classification_threshold_min_class_count: Min positives and negatives on
+            validate required before Youden-J optimizes.
         full_dataset_df: Optional pre-imputation pandas modeling frame to persist as
             ``inputs/full_dataset.parquet``. Prefer this over an H2O→pandas roundtrip,
             which can drop columns the sklearn imputer still requires at predict time.
@@ -481,6 +488,9 @@ def log_h2o_experiment(
             pos_label=pos_label,
             classification_threshold=classification_threshold,
             classification_threshold_strategy=classification_threshold_strategy,
+            classification_threshold_min_class_count=(
+                classification_threshold_min_class_count
+            ),
         )
 
         if metrics:
@@ -595,6 +605,9 @@ def log_h2o_model(
     pos_label: PosLabelType,
     classification_threshold: float = 0.5,
     classification_threshold_strategy: t.Literal["fixed", "youden_j"] = "fixed",
+    classification_threshold_min_class_count: int = (
+        DEFAULT_CLASSIFICATION_THRESHOLD_MIN_CLASS_COUNT
+    ),
     sample_weight_col: str = "sample_weight",
     target_col: str = "target",
     imputer: t.Optional[imputation.SklearnImputerWrapper] = None,
@@ -631,6 +644,9 @@ def log_h2o_model(
                 pos_label=pos_label,
                 classification_threshold=classification_threshold,
                 classification_threshold_strategy=classification_threshold_strategy,
+                classification_threshold_min_class_count=(
+                    classification_threshold_min_class_count
+                ),
                 sample_weight_col=sample_weight_col,
                 calibrator=calibrator,
             )
@@ -661,6 +677,10 @@ def log_h2o_model(
                 "classification_threshold_strategy",
                 threshold_selection.strategy,
             )
+            mlflow.log_param(
+                "classification_threshold_min_class_count",
+                int(classification_threshold_min_class_count),
+            )
             if threshold_selection.selection_split is not None:
                 mlflow.log_param(
                     "classification_threshold_selection_split",
@@ -680,6 +700,16 @@ def log_h2o_model(
                 mlflow.log_param(
                     "classification_threshold_fpr",
                     float(threshold_selection.fpr),
+                )
+            if threshold_selection.n_positives is not None:
+                mlflow.log_param(
+                    "classification_threshold_n_positives",
+                    int(threshold_selection.n_positives),
+                )
+            if threshold_selection.n_negatives is not None:
+                mlflow.log_param(
+                    "classification_threshold_n_negatives",
+                    int(threshold_selection.n_negatives),
                 )
             if threshold_selection.fallback_reason is not None:
                 mlflow.log_param(

@@ -49,6 +49,9 @@ H2O_FRAMEWORK_DISPLAY_NAMES = {
 
 CLASSIFICATION_THRESHOLD_GRID_STEP = utils.CLASSIFICATION_THRESHOLD_GRID_STEP
 DEFAULT_CLASSIFICATION_THRESHOLD = utils.DEFAULT_CLASSIFICATION_THRESHOLD
+DEFAULT_CLASSIFICATION_THRESHOLD_MIN_CLASS_COUNT = (
+    utils.DEFAULT_CLASSIFICATION_THRESHOLD_MIN_CLASS_COUNT
+)
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,8 @@ class ThresholdSelectionResult:
     tpr: t.Optional[float] = None
     fpr: t.Optional[float] = None
     fallback_reason: t.Optional[str] = None
+    n_positives: t.Optional[int] = None
+    n_negatives: t.Optional[int] = None
 
 
 def _tpr_fpr_at_threshold(
@@ -99,6 +104,7 @@ def select_classification_threshold(
     sample_weight: t.Optional[np.ndarray] = None,
     grid_step: float = CLASSIFICATION_THRESHOLD_GRID_STEP,
     selection_split: str = "validate",
+    min_class_count: int = DEFAULT_CLASSIFICATION_THRESHOLD_MIN_CLASS_COUNT,
 ) -> ThresholdSelectionResult:
     """
     Resolve a classification threshold.
@@ -107,6 +113,8 @@ def select_classification_threshold(
     ``youden_j`` searches multiples of ``grid_step`` on the provided labels/scores
     and picks the cutoff maximizing Youden's J (TPR - FPR). Ties prefer the
     threshold closest to 0.5, then the lower threshold (higher recall).
+    If either class has fewer than ``min_class_count`` examples, falls back to
+    ``fallback_threshold`` (avoids unstable Youden-J on thin validation sets).
     """
     if strategy == "fixed":
         return ThresholdSelectionResult(
@@ -118,6 +126,11 @@ def select_classification_threshold(
         raise ValueError(
             f"Unknown classification_threshold_strategy={strategy!r}; "
             "expected 'fixed' or 'youden_j'"
+        )
+
+    if min_class_count < 1:
+        raise ValueError(
+            f"min_class_count must be >= 1; got {min_class_count}"
         )
 
     y_true_bin = np.asarray(y_true_bin).astype(int).ravel()
@@ -133,22 +146,50 @@ def select_classification_threshold(
             strategy="youden_j",
             selection_split=selection_split,
             fallback_reason="empty_arrays",
+            n_positives=0,
+            n_negatives=0,
         )
 
     if y_true_bin.size != y_prob.size:
         raise ValueError("y_true_bin and y_prob must have the same length")
 
+    n_positives = int(np.sum(y_true_bin == 1))
+    n_negatives = int(np.sum(y_true_bin == 0))
+
     if np.unique(y_true_bin).size < 2:
         LOGGER.warning(
             "Youden-J threshold selection fell back to %s: "
-            "validation labels lack both classes",
+            "validation labels lack both classes (positives=%d, negatives=%d)",
             fallback_threshold,
+            n_positives,
+            n_negatives,
         )
         return ThresholdSelectionResult(
             threshold=float(fallback_threshold),
             strategy="youden_j",
             selection_split=selection_split,
             fallback_reason="insufficient_label_diversity",
+            n_positives=n_positives,
+            n_negatives=n_negatives,
+        )
+
+    if n_positives < min_class_count or n_negatives < min_class_count:
+        LOGGER.warning(
+            "Youden-J threshold selection fell back to %s: insufficient class "
+            "counts on %s (positives=%d, negatives=%d, min_class_count=%d)",
+            fallback_threshold,
+            selection_split,
+            n_positives,
+            n_negatives,
+            min_class_count,
+        )
+        return ThresholdSelectionResult(
+            threshold=float(fallback_threshold),
+            strategy="youden_j",
+            selection_split=selection_split,
+            fallback_reason="insufficient_class_count",
+            n_positives=n_positives,
+            n_negatives=n_negatives,
         )
 
     if not np.isfinite(y_prob).all():
@@ -161,6 +202,8 @@ def select_classification_threshold(
             strategy="youden_j",
             selection_split=selection_split,
             fallback_reason="non_finite_probabilities",
+            n_positives=n_positives,
+            n_negatives=n_negatives,
         )
 
     thresholds = np.round(
@@ -201,12 +244,14 @@ def select_classification_threshold(
 
     LOGGER.info(
         "Selected classification_threshold=%.2f via youden_j on %s "
-        "(J=%.4f, TPR=%.4f, FPR=%.4f)",
+        "(J=%.4f, TPR=%.4f, FPR=%.4f; positives=%d, negatives=%d)",
         best_threshold,
         selection_split,
         best_j,
         best_tpr,
         best_fpr,
+        n_positives,
+        n_negatives,
     )
     return ThresholdSelectionResult(
         threshold=best_threshold,
@@ -215,6 +260,8 @@ def select_classification_threshold(
         youden_j=best_j,
         tpr=best_tpr,
         fpr=best_fpr,
+        n_positives=n_positives,
+        n_negatives=n_negatives,
     )
 
 
@@ -264,6 +311,9 @@ def get_metrics_fixed_threshold_all_splits(
     pos_label: PosLabelType,
     classification_threshold: float = 0.5,
     classification_threshold_strategy: ClassificationThresholdStrategy = "fixed",
+    classification_threshold_min_class_count: int = (
+        DEFAULT_CLASSIFICATION_THRESHOLD_MIN_CLASS_COUNT
+    ),
     sample_weight_col: t.Optional[str] = None,
     calibrator: t.Optional[calibration.SklearnCalibratorWrapper] = None,
 ) -> tuple[t.Dict[str, float], dict, ThresholdSelectionResult]:
@@ -272,7 +322,9 @@ def get_metrics_fixed_threshold_all_splits(
 
     When ``classification_threshold_strategy='youden_j'``, the cutoff is selected
     from calibrated (if provided) validation probabilities, then applied unchanged
-    to train/validate/test. AUC and log loss remain threshold-independent.
+    to train/validate/test. Falls back to ``classification_threshold`` when either
+    validation class has fewer than ``classification_threshold_min_class_count``
+    examples. AUC and log loss remain threshold-independent.
     """
 
     def _predict_split(frame: H2OFrame) -> dict:
@@ -310,6 +362,7 @@ def get_metrics_fixed_threshold_all_splits(
         fallback_threshold=classification_threshold,
         sample_weight=preds_val["weights"],
         selection_split="validate",
+        min_class_count=classification_threshold_min_class_count,
     )
     resolved_threshold = threshold_selection.threshold
 

@@ -56,6 +56,7 @@ def test_select_classification_threshold_youden_j_picks_best_on_grid():
         y_prob,
         strategy="youden_j",
         fallback_threshold=0.5,
+        min_class_count=1,
     )
 
     assert result.strategy == "youden_j"
@@ -66,6 +67,8 @@ def test_select_classification_threshold_youden_j_picks_best_on_grid():
     assert result.youden_j == pytest.approx(1.0)
     assert result.tpr == pytest.approx(1.0)
     assert result.fpr == pytest.approx(0.0)
+    assert result.n_positives == 3
+    assert result.n_negatives == 3
 
 
 def test_select_classification_threshold_youden_j_tiebreak_lower_when_equidistant():
@@ -79,6 +82,7 @@ def test_select_classification_threshold_youden_j_tiebreak_lower_when_equidistan
         strategy="youden_j",
         fallback_threshold=0.5,
         grid_step=0.2,
+        min_class_count=1,
     )
     assert result.threshold == pytest.approx(0.4)
     assert result.youden_j == pytest.approx(1.0)
@@ -91,7 +95,11 @@ def test_select_classification_threshold_youden_j_honors_sample_weights():
     weights = np.array([1.0, 100.0, 1.0, 1.0])
 
     unweighted = evaluation.select_classification_threshold(
-        y_true, y_prob, strategy="youden_j", fallback_threshold=0.5
+        y_true,
+        y_prob,
+        strategy="youden_j",
+        fallback_threshold=0.5,
+        min_class_count=1,
     )
     weighted = evaluation.select_classification_threshold(
         y_true,
@@ -99,6 +107,7 @@ def test_select_classification_threshold_youden_j_honors_sample_weights():
         strategy="youden_j",
         fallback_threshold=0.5,
         sample_weight=weights,
+        min_class_count=1,
     )
 
     assert unweighted.strategy == "youden_j"
@@ -113,9 +122,28 @@ def test_select_classification_threshold_youden_j_falls_back_one_class():
         np.array([0.2, 0.5, 0.9]),
         strategy="youden_j",
         fallback_threshold=0.55,
+        min_class_count=1,
     )
     assert result.threshold == pytest.approx(0.55)
     assert result.fallback_reason == "insufficient_label_diversity"
+
+
+def test_select_classification_threshold_youden_j_falls_back_min_class_count():
+    # Both classes present, but below the minimum guardrail
+    y_true = np.array([0] * 50 + [1] * 50)
+    y_prob = np.concatenate([np.linspace(0.0, 0.4, 50), np.linspace(0.6, 1.0, 50)])
+
+    result = evaluation.select_classification_threshold(
+        y_true,
+        y_prob,
+        strategy="youden_j",
+        fallback_threshold=0.5,
+        min_class_count=1000,
+    )
+    assert result.threshold == pytest.approx(0.5)
+    assert result.fallback_reason == "insufficient_class_count"
+    assert result.n_positives == 50
+    assert result.n_negatives == 50
 
 
 def test_select_classification_threshold_rejects_unknown_strategy():
@@ -124,6 +152,7 @@ def test_select_classification_threshold_rejects_unknown_strategy():
             np.array([0, 1]),
             np.array([0.2, 0.8]),
             strategy="not_a_real_strategy",  # type: ignore[arg-type]
+            min_class_count=1,
         )
 
 

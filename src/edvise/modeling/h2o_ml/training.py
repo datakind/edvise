@@ -68,6 +68,21 @@ def run_h2o_automl_classification(
             "classification_threshold_strategy must be 'fixed' or 'youden_j'; "
             f"got {classification_threshold_strategy!r}"
         )
+    classification_threshold_min_class_count = int(
+        float(
+            str(
+                kwargs.pop(
+                    "classification_threshold_min_class_count",
+                    utils.DEFAULT_CLASSIFICATION_THRESHOLD_MIN_CLASS_COUNT,
+                )
+            )
+        )
+    )
+    if classification_threshold_min_class_count < 1:
+        raise ValueError(
+            "classification_threshold_min_class_count must be >= 1; "
+            f"got {classification_threshold_min_class_count}"
+        )
     target_name = str(kwargs.pop("target_name", ""))
     checkpoint_name = str(kwargs.pop("checkpoint_name", ""))
     workspace_path = str(kwargs.pop("workspace_path", ""))
@@ -215,6 +230,9 @@ def run_h2o_automl_classification(
         classification_threshold_strategy=t.cast(
             t.Literal["fixed", "youden_j"],
             classification_threshold_strategy,
+        ),
+        classification_threshold_min_class_count=(
+            classification_threshold_min_class_count
         ),
         # Persist pre-imputation modeling data so prediction / SHAP reload has
         # the same columns the sklearn imputer was fit on.

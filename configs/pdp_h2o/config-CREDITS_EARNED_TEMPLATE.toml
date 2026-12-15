@@ -69,6 +69,8 @@ timeout_minutes = 10
 classification_threshold = 0.5
 # fixed = use classification_threshold; youden_j = pick validation cutoff maximizing TPR-FPR
 classification_threshold_strategy = "fixed"
+# Min positives AND negatives on validate before youden_j optimizes (else use fixed cutoff)
+classification_threshold_min_class_count = 1000
 # exclude_frameworks = ["xgboost", "lightgbm"]
 # exclude_cols = []
 

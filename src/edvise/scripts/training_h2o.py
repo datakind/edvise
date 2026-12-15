@@ -118,6 +118,7 @@ class TrainingParams(t.TypedDict, total=False):
     seed: int
     classification_threshold: float
     classification_threshold_strategy: str
+    classification_threshold_min_class_count: int
 
 
 class TrainingTask:
@@ -436,6 +437,9 @@ class TrainingTask:
         classification_threshold_strategy = (
             training_cfg.classification_threshold_strategy
         )
+        classification_threshold_min_class_count = (
+            training_cfg.classification_threshold_min_class_count
+        )
 
         training_params: TrainingParams = {
             "db_run_id": db_run_id,
@@ -455,6 +459,9 @@ class TrainingTask:
             "seed": self.cfg.random_state or 42,  # fallback to ensure it's an int
             "classification_threshold": classification_threshold,
             "classification_threshold_strategy": classification_threshold_strategy,
+            "classification_threshold_min_class_count": (
+                classification_threshold_min_class_count
+            ),
         }
 
         experiment_id, *_ = modeling.h2o_ml.training.run_h2o_automl_classification(
