@@ -129,9 +129,7 @@ def select_classification_threshold(
         )
 
     if min_class_count < 1:
-        raise ValueError(
-            f"min_class_count must be >= 1; got {min_class_count}"
-        )
+        raise ValueError(f"min_class_count must be >= 1; got {min_class_count}")
 
     y_true_bin = np.asarray(y_true_bin).astype(int).ravel()
     y_prob = np.asarray(y_prob).astype(float).ravel()

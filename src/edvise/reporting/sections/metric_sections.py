@@ -102,9 +102,7 @@ def register_metric_sections(card, registry):
                     threshold = float(params["classification_threshold"])
                 strategy = params.get("classification_threshold_strategy")
                 selection_split = params.get("classification_threshold_selection_split")
-                fallback_reason = params.get(
-                    "classification_threshold_fallback_reason"
-                )
+                fallback_reason = params.get("classification_threshold_fallback_reason")
         except Exception:
             pass
 
