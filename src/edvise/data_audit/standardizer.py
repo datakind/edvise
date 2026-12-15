@@ -7,7 +7,6 @@ LOGGER = logging.getLogger(__name__)
 from edvise.utils.drop_columns_safely import drop_columns_safely
 from edvise.data_audit.es_cohort_credential_years import add_es_credential_year_columns
 from edvise.utils.data_cleaning import (
-    drop_course_rows_missing_identifiers,
     replace_missing_sentinel_with_null,
     replace_na_firstgen_and_pell,
     strip_trailing_decimal_strings,
@@ -114,14 +113,17 @@ class PDPCohortStandardizer:
 class PDPCourseStandardizer:
     def standardize(self, df: pd.DataFrame) -> pd.DataFrame:
         """
-        Drop some columns and anomalous rows from raw course dataset.
+        Drop columns that are not used downstream.
+
+        Rows missing ``course_prefix`` or ``course_number`` are removed by
+        :func:`edvise.utils.data_cleaning.drop_course_rows_missing_identifiers`
+        before schema validation.
 
         Args:
             df: As output by :func:`dataio.read_raw_pdp_course_data_from_file()` .
         """
         df = replace_missing_sentinel_with_null(df)
         df = strip_trailing_decimal_strings(df)
-        df = drop_course_rows_missing_identifiers(df)
         cols_to_drop = [
             # student demographics found in raw cohort dataset
             "cohort",
@@ -147,7 +149,13 @@ class PDPCourseStandardizer:
 
 
 class ESCourseStandardizer:
-    """Edvise course rows: no extra standardization until school-specific steps exist."""
+    """Edvise course rows.
+
+    :func:`edvise.utils.data_cleaning.drop_course_rows_missing_identifiers`
+    removes rows whose ``course_prefix`` or ``course_number`` is null or the
+    text ``MISSING`` before validation.
+    This step replaces any remaining ``MISSING`` sentinels with null.
+    """
 
     def standardize(self, df: pd.DataFrame) -> pd.DataFrame:
         return replace_missing_sentinel_with_null(df)
