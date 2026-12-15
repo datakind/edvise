@@ -106,23 +106,50 @@ def replace_values_with_null(
     return df[col].replace(to_replace=to_replace, value=None)
 
 
+def _holds_missing_sentinel_text(series: pd.Series) -> bool:
+    return (
+        pd.api.types.is_object_dtype(series.dtype)
+        or pd.api.types.is_string_dtype(series.dtype)
+        or isinstance(series.dtype, pd.CategoricalDtype)
+    )
+
+
+def missing_sentinel_mask(series: pd.Series) -> pd.Series:
+    """True where ``series`` is the text ``MISSING`` (any case, trimmed).
+
+    Non-text values, including pandas nulls, are False. This is the scan
+    :func:`replace_missing_sentinel` and the course-identifier filter share.
+    """
+    if not _holds_missing_sentinel_text(series):
+        return pd.Series(False, index=series.index)
+    return series.astype("string").str.strip().str.upper().eq("MISSING").fillna(False)
+
+
 def replace_missing_sentinel(series: pd.Series) -> pd.Series:
     """Replace the string ``MISSING`` (any case, trimmed) with null.
 
     Returns ``series`` unchanged when it has no such values.
     """
-    if not (
-        pd.api.types.is_object_dtype(series.dtype)
-        or pd.api.types.is_string_dtype(series.dtype)
-        or isinstance(series.dtype, pd.CategoricalDtype)
-    ):
+    if not _holds_missing_sentinel_text(series):
         return series
-    hit = series.astype("string").str.strip().str.upper().eq("MISSING").fillna(False)
+    hit = missing_sentinel_mask(series)
     if not bool(hit.any()):
         return series
     if isinstance(series.dtype, pd.CategoricalDtype):
         series = series.astype("object")
     return series.mask(hit)
+
+
+# Course rows need both identifiers. ``MISSING`` counts as null.
+_COURSE_IDENTIFIER_COLUMNS: tuple[str, str] = ("course_prefix", "course_number")
+
+
+def _course_identifier_present(series: pd.Series) -> pd.Series:
+    """True where ``series`` is present. The text ``MISSING`` counts as null."""
+    present = series.notna()
+    if _holds_missing_sentinel_text(series):
+        present = present & ~missing_sentinel_mask(series)
+    return present
 
 
 def replace_missing_sentinel_with_null(df: pd.DataFrame) -> pd.DataFrame:
@@ -158,23 +185,36 @@ def strip_upper_strings_to_cats(series: pd.Series) -> pd.Series:
 
 def drop_course_rows_missing_identifiers(df_course: pd.DataFrame) -> pd.DataFrame:
     """
-    Drop rows from raw course dataset missing key course identifiers,
-    specifically course prefix and number, which supposedly are partial records
-    from students' enrollments at *other* institutions -- not wanted here!
-    """
-    # HACK: infer the correct student id col in raw data from the data itself
-    student_id_col = (
-        "student_guid"
-        if "student_guid" in df_course.columns
-        else "study_id"
-        if "study_id" in df_course.columns
-        else "student_id"
-    )
-    students_before = df_course[student_id_col].nunique()
+    Drop rows missing ``course_prefix`` or ``course_number``.
 
-    # Identify rows missing either identifier
-    id_cols = ["course_prefix", "course_number"]
-    present_mask = df_course[id_cols].notna().all(axis=1)
+    The text ``MISSING`` (any case, trimmed) counts as null, using the same
+    scan as :func:`replace_missing_sentinel`. A row is kept only when both
+    identifiers are present. Edvise and PDP course schemas call this before
+    Pandera checks. When nothing is rejected, ``df_course`` is returned
+    unchanged and the transfer-row audit below is skipped. An absent
+    identifier column is left in place so schema validation can report it.
+    """
+    if not set(_COURSE_IDENTIFIER_COLUMNS).issubset(df_course.columns):
+        return df_course
+    present_mask = _course_identifier_present(
+        df_course["course_prefix"]
+    ) & _course_identifier_present(df_course["course_number"])
+    if bool(present_mask.all()):
+        return df_course
+
+    # PDP files use student_guid / study_id / student_id; Edvise uses learner_id.
+    student_id_col = next(
+        (
+            col
+            for col in (*PDP_STUDENT_ID_COL_CANDIDATES, "learner_id")
+            if col in df_course.columns
+        ),
+        None,
+    )
+    students_before = (
+        df_course[student_id_col].nunique() if student_id_col is not None else 0
+    )
+
     drop_mask = ~present_mask
     num_dropped_rows = int(drop_mask.sum())
     pct_dropped_rows = (
@@ -183,7 +223,9 @@ def drop_course_rows_missing_identifiers(df_course: pd.DataFrame) -> pd.DataFram
 
     # Keep only rows with both identifiers present
     df_cleaned = df_course.loc[present_mask].reset_index(drop=True)
-    students_after = df_cleaned[student_id_col].nunique()
+    students_after = (
+        df_cleaned[student_id_col].nunique() if student_id_col is not None else 0
+    )
     dropped_students = students_before - students_after
 
     # Log dropped rows
