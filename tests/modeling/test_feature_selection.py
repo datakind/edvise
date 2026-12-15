@@ -680,6 +680,82 @@ def test_first_term_drops_cumulative_features_even_when_they_score_higher():
     assert "frac_courses_passed" in selected.columns
 
 
+def test_apply_feature_family_quotas_uses_the_passed_families():
+    source = pd.DataFrame(
+        {
+            "term_prop_courses_grade_f": [0.1, 0.2, 0.3, 0.4],
+            "term_prop_courses_grade_p": [0.4, 0.3, 0.2, 0.1],
+            "term_prop_courses_grade_w": [1.0, 0.0, 1.0, 0.0],
+            "term_prop_courses_grade_i": [0.0, 1.0, 0.0, 1.0],
+            "has_taken_sta_2023": [1.0, 1.0, 0.0, 0.0],
+        }
+    )
+    kept = fs.apply_feature_family_quotas(
+        source,
+        source,
+        candidate_cols=list(source.columns),
+        feature_families={
+            "grades": [
+                "term_prop_courses_grade_f",
+                "term_prop_courses_grade_p",
+                "term_prop_courses_grade_w",
+                "term_prop_courses_grade_i",
+            ]
+        },
+        aucs=pd.Series(
+            {
+                "term_prop_courses_grade_f": 0.9,
+                "term_prop_courses_grade_p": 0.8,
+                "term_prop_courses_grade_w": 0.7,
+                "term_prop_courses_grade_i": 0.6,
+            }
+        ),
+    )
+    assert "term_prop_courses_grade_i" not in kept.columns
+    assert "term_prop_courses_grade_f" in kept.columns
+    assert "has_taken_sta_2023" in kept.columns
+
+
+def test_feature_selection_config_dumps_families():
+    from edvise.configs.feature_selection import FeatureSelectionConfig
+
+    families = {"grades": ["term_prop_courses_grade_f"]}
+    dumped = FeatureSelectionConfig(feature_families=families).model_dump()
+    assert dumped["feature_families"] == families
+    assert FeatureSelectionConfig().feature_families is None
+
+
+def test_selection_params_reads_the_config():
+    class _Section:
+        def model_dump(self):
+            return {
+                "incomplete_threshold": 0.2,
+                "collinear_threshold": 10.0,
+                "feature_families": {"grades": ["term_prop_courses_grade_f"]},
+            }
+
+    class _Modeling:
+        feature_selection = _Section()
+
+    class _Preprocessing:
+        checkpoint = object()
+
+    class _Cfg:
+        modeling = _Modeling()
+        non_feature_cols = ["student_id", "target"]
+        target_col = "target"
+        random_state = 12345
+        preprocessing = _Preprocessing()
+
+    cfg = _Cfg()
+    params = fs.selection_params(cfg)
+    assert params["target_col"] == "target"
+    assert params["random_state"] == 12345
+    assert params["checkpoint"] is cfg.preprocessing.checkpoint
+    assert params["non_feature_cols"] == ["student_id", "target"]
+    assert params["feature_families"] == {"grades": ["term_prop_courses_grade_f"]}
+
+
 def test_later_checkpoint_keeps_the_stronger_cumulative_credit_column():
     selected = fs.select_features(
         _stronger_cumulative_frame(),

@@ -41,6 +41,7 @@ def select_features(
     target_col: str | None = None,
     random_state: int | None = 0,
     checkpoint: object | None = None,
+    feature_families: t.Mapping[str, t.Sequence[str]] | None = None,
 ) -> pd.DataFrame:
     """
     Select features by dropping incomplete, near-constant, and identical
@@ -72,6 +73,8 @@ def select_features(
         random_state: Seed for mutual information and the shuffling model.
         checkpoint: Checkpoint config. On a first-term checkpoint, cumulative
             columns are left out and are not restored by a family quota.
+        feature_families: Quota groups for this frame. ``None`` uses the PDP
+            and Edvise families. An empty mapping runs no quotas.
 
     Returns:
         df with non_feature_cols, force_include_cols, and any other columns selected
@@ -160,8 +163,13 @@ def select_features(
         "mis": mis,
         "corrs": corrs,
     }
-    for step in (apply_feature_family_quotas, collapse_same_course_features):
-        df_selected = step(df_selected, df, **scored)
+    df_selected = apply_feature_family_quotas(
+        df_selected,
+        df,
+        feature_families=feature_families,
+        **scored,
+    )
+    df_selected = collapse_same_course_features(df_selected, df, **scored)
 
     selected_feature_cols = set(df_selected.columns)
     orig_feature_cols = set(df.columns) - set(non_feature_cols)
@@ -564,6 +572,32 @@ def collapse_same_course_features(
     return _frame_after_edits(df_selected, df_source, drop, add)
 
 
+def selection_params(cfg: object) -> dict[str, t.Any]:
+    """Keyword arguments for :func:`select_features` from a project config.
+
+    Reads ``modeling.feature_selection``, then adds the outcome column, seed,
+    and checkpoint from the root config. PDP, Edvise, and legacy training all
+    use this so a school script does not assemble those fields itself.
+    """
+    modeling = getattr(cfg, "modeling", None)
+    feature_selection = (
+        getattr(modeling, "feature_selection", None) if modeling is not None else None
+    )
+    params: dict[str, t.Any] = (
+        feature_selection.model_dump() if feature_selection is not None else {}
+    )
+    params["non_feature_cols"] = list(getattr(cfg, "non_feature_cols", None) or [])
+    params["target_col"] = getattr(cfg, "target_col", None)
+    params["random_state"] = getattr(cfg, "random_state", 0)
+    preprocessing = getattr(cfg, "preprocessing", None)
+    params["checkpoint"] = (
+        getattr(preprocessing, "checkpoint", None)
+        if preprocessing is not None
+        else None
+    )
+    return params
+
+
 def apply_feature_family_quotas(
     df_selected: pd.DataFrame,
     df_source: pd.DataFrame,
@@ -574,6 +608,7 @@ def apply_feature_family_quotas(
     aucs: pd.Series | None = None,
     mis: pd.Series | None = None,
     corrs: pd.Series | None = None,
+    feature_families: t.Mapping[str, t.Sequence[str]] | None = None,
     min_count: int = QUOTA_MIN,
     max_count: int = QUOTA_MAX,
 ) -> pd.DataFrame:
@@ -601,7 +636,8 @@ def apply_feature_family_quotas(
     def rank(column: str) -> tuple[float, float, float]:
         return _keep_key(column, aucs, mis, corrs)
 
-    for family, members in FEATURE_FAMILIES.items():
+    families = FEATURE_FAMILIES if feature_families is None else feature_families
+    for family, members in families.items():
         present = [
             col for col in members if col in candidates and col in source_columns
         ]

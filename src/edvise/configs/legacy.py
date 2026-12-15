@@ -4,6 +4,7 @@ import warnings
 
 import pydantic as pyd
 
+from edvise.configs.feature_selection import FeatureSelectionConfig
 from edvise.data_audit.custom_cleaning import CleaningConfig
 
 # allowed primary metrics for h2o
@@ -536,48 +537,10 @@ class SelectionConfig(pyd.BaseModel):
 
 
 class ModelingConfig(pyd.BaseModel):
-    feature_selection: t.Optional["FeatureSelectionConfig"] = None
+    feature_selection: t.Optional[FeatureSelectionConfig] = None
     training: "TrainingConfig"
     evaluation: t.Optional["EvaluationConfig"] = None
     bias_mitigation: t.Optional["BiasMitigationConfig"] = None
-
-
-class FeatureSelectionConfig(pyd.BaseModel):
-    """
-    See Also:
-        - :func:`modeling.feature_selection.select_features()`
-    """
-
-    force_include_cols: t.Optional[list[str]] = None
-    incomplete_threshold: float = pyd.Field(
-        default=0.2,
-        description=(
-            "Max fraction of nulls allowed for a feature to be kept. "
-            "Config may set a stricter (lower) value; values above 0.2 are capped."
-        ),
-    )
-    low_variance_threshold: float = pyd.Field(
-        default=0.0,
-        description=(
-            "Deprecated and ignored. Kept for compatibility with existing configs "
-            "and model cards. A non-zero value does not change feature selection."
-        ),
-    )
-    collinear_threshold: t.Optional[float] = 10.0
-
-    @pyd.field_validator("incomplete_threshold", mode="after")
-    @classmethod
-    def _cap_incomplete_threshold(cls, value: float) -> float:
-        max_threshold = 0.2
-        if value > max_threshold:
-            warnings.warn(
-                f"incomplete_threshold={value} exceeds max {max_threshold}; "
-                "capping for feature selection",
-                UserWarning,
-                stacklevel=2,
-            )
-            return max_threshold
-        return value
 
 
 class TrainingConfig(pyd.BaseModel):

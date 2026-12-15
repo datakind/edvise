@@ -363,27 +363,16 @@ class TrainingTask:
                 "Legacy training must provide modeling.parquet."
             )
         modeling_cfg = self.cfg.modeling
-        fs = modeling_cfg.feature_selection
-        if (
-            modeling_cfg.feature_selection is not None
-            and modeling_cfg.feature_selection.force_include_cols is not None
-        ):
-            force_include_vars = modeling_cfg.feature_selection.force_include_cols
+        force_include_vars = modeling_cfg.feature_selection.force_include_cols
+        if force_include_vars is not None:
             # confirm each of the force_include_vars are in df_preprocessed columns
             for var in force_include_vars:
                 if var not in df_preprocessed.columns:
                     raise ValueError(
                         f"FORCE INCLUDE VAR {var} NOT FOUND IN PREPROCESSED DATA COLUMNS"
                     )
-        selection_params: t.Dict[str, t.Any] = fs.model_dump() if fs is not None else {}
-        selection_params["non_feature_cols"] = self.cfg.non_feature_cols
         # Keep-scores and select-by-shuffling are fit on the training split only.
-        selection_params["target_col"] = self.cfg.target_col
-        selection_params["random_state"] = self.cfg.random_state
-        preprocessing = self.cfg.preprocessing
-        selection_params["checkpoint"] = (
-            preprocessing.checkpoint if preprocessing is not None else None
-        )
+        selection_params = modeling.feature_selection.selection_params(self.cfg)
 
         # NOTE: keeping autolog disabled feature selection onwards
         # otherwise, autolog will freak out during FS and
