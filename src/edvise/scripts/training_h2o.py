@@ -363,7 +363,14 @@ class TrainingTask:
                 "Legacy training must provide modeling.parquet."
             )
         modeling_cfg = self.cfg.modeling
-        force_include_vars = modeling_cfg.feature_selection.force_include_cols
+        feature_selection = (
+            None if modeling_cfg is None else modeling_cfg.feature_selection
+        )
+        if feature_selection is None:
+            raise ValueError(
+                "FEATURE SELECTION SECTION OF MODELING DOES NOT EXIST IN THE CONFIG, PLEASE ADD"
+            )
+        force_include_vars = feature_selection.force_include_cols
         if force_include_vars is not None:
             # confirm each of the force_include_vars are in df_preprocessed columns
             for var in force_include_vars:
