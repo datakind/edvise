@@ -1,3 +1,7 @@
+## 1.24.0 (2026-12-16)
+- feat: (step 3c) select by shuffling and feature families (#416)
+- feat: optimize classification threshold (#429)
+
 ## 1.23.0 (2026-12-09)
 - fix: clarify features table mapping for grouped section pass and completion rate features (#421)
 - feat: alias ES cohort columns for EDA charts (#423)
