@@ -195,6 +195,30 @@ def test_course_grade(df, grade_col, grade_num_col, exp):
     assert obs.equals(exp) or obs.compare(exp).empty
 
 
+def test_course_grade_categories_follow_the_renames():
+    cats = course.course_grade_categories()
+    assert {
+        "A",
+        "B",
+        "C",
+        "D",
+        "F",
+        "A+",
+        "AUDIT",
+        "OTHER",
+        "P",
+        "PASS",
+        "S",
+        "U",
+        "NG",
+        "NR",
+        "WD",
+        "IP",
+    } <= cats
+    assert "AU" not in cats
+    assert "O" not in cats
+
+
 def test_course_grade_es_a_is_letter_not_audit():
     df = pd.DataFrame(
         {
