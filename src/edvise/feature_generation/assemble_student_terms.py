@@ -7,6 +7,8 @@ import os
 import typing as t
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from edvise import feature_generation, utils
 from edvise.dataio.read import read_resolved_parquet
@@ -35,14 +37,15 @@ _STANDARDIZED_COURSE_NAME = "df_course_standardized.parquet"
 def course_level_labels_for_run(
     run_path: str, *, column: str = "course_number"
 ) -> dict[int, str]:
-    """Course-level labels for this run, from its course IDs."""
+    """Labels for this run, from the distinct course numbers in its course file."""
     path = local_fs_path(os.path.join(run_path, _STANDARDIZED_COURSE_NAME))
     if not os.path.isfile(path):
         LOGGER.info("No %s; course-level labels stay as written", path)
         return {}
     try:
-        numbers = pd.read_parquet(path, columns=[column])[column]
-    except (OSError, KeyError, ValueError):
+        values = pq.read_table(path, columns=[column]).column(column).unique()
+        numbers = pd.Series(values.to_pylist())
+    except (OSError, KeyError, ValueError, pa.ArrowInvalid):
         LOGGER.info(
             "Could not read %s from %s; course-level labels stay as written",
             column,

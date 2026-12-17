@@ -135,14 +135,16 @@ def course_completed(df: pd.DataFrame, *, col: str = "grade") -> pd.Series:
 
 
 def course_level_labels(numbers: pd.Series) -> dict[int, str]:
-    """Label for each course level, from the distinct course IDs in that level.
+    """First digit of each course ID, padded to that ID's length.
 
-    ``ENG 5100A`` → course ID ``5100`` → feature ``course_level_5`` → ``5000``.
-    ``210`` → ``course_level_2`` → ``200``. Several lengths stay in one label
+    ``ENG5100`` → ``5000``. ``210`` → ``200``. Several lengths stay together
     (``500 or 5000``).
     """
-    course_ids = numbers.astype("string").str.extract(r"(\d+)", expand=False).dropna()
+    course_ids = numbers.dropna().astype("string").drop_duplicates()
+    course_ids = course_ids.str.extract(r"(\d+)", expand=False).dropna()
     course_ids = course_ids[course_ids.str.len() >= 3].drop_duplicates()
+    if course_ids.empty:
+        return {}
     widths: dict[int, set[int]] = {}
     for course_id in course_ids:
         widths.setdefault(int(course_id[0]), set()).add(len(course_id))
