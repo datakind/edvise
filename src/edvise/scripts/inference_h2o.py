@@ -56,6 +56,7 @@ from edvise.shared.schema_type import (
 from edvise.utils import emails
 from edvise.utils.databricks import get_spark_session
 from edvise.modeling.inference import (
+    course_number_digits_from_config,
     features_box_whiskers_table,
     sample_features_with_most_impact_students,
     top_n_features,
@@ -378,6 +379,7 @@ class ModelInferenceTask:
             cfg_inference_params=inference_params,
             classification_threshold=classification_threshold,
             schema_type=self.args.schema_type,
+            course_number_digits=course_number_digits_from_config(self.cfg),
         )
         # Choose the correct features table path your project uses
         features_table_path = self.features_table_path
@@ -414,12 +416,14 @@ class ModelInferenceTask:
         )
 
         logging.info("Creating FE tables")
+        course_number_digits = course_number_digits_from_config(self.cfg)
         inference_features_with_most_impact = top_n_features(
             grouped_features=out.grouped_features,
             unique_ids=out.unique_ids,
             grouped_shap_values=out.grouped_contribs_df,
             features_table_path=features_table_path,
             schema_type=self.args.schema_type,
+            course_number_digits=course_number_digits,
         ).merge(support_scores, on="student_id", how="left")
         inference_features_with_most_impact = sample_features_with_most_impact_students(
             inference_features_with_most_impact
@@ -430,6 +434,7 @@ class ModelInferenceTask:
             shap_values=out.grouped_contribs_df.values,
             features_table_path=features_table_path,
             schema_type=self.args.schema_type,
+            course_number_digits=course_number_digits,
         )
 
         logging.info("Writing FE tables")

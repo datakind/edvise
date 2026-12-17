@@ -2,10 +2,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from edvise.dataio.read import read_features_table
 from edvise.modeling.inference import (
     MAX_STUDENTS_FEATURES_WITH_MOST_IMPACT,
     _as_excel_csv_text,
     _get_mapped_feature_name,
+    apply_course_level_labels,
+    course_number_digits_from_config,
     format_dataframe_for_excel_csv,
     is_feature_defined_in_table,
     select_top_features_for_display,
@@ -465,6 +468,56 @@ def test_get_mapped_feature_name_with_metadata(feature_col, features_table, exp_
     name, short_desc, long_desc = obs
     assert name == exp_name
     # short/long may be None depending on table; just ensure tuple structure
+
+
+def test_apply_course_level_labels_uses_four_digits():
+    table = read_features_table("shared/assets/features_table.toml")
+    widened = apply_course_level_labels(table, 4)
+    assert widened is not None
+
+    name, short_desc, long_desc = _get_mapped_feature_name(
+        "cumfrac_num_courses_course_level_2", widened, metadata=True
+    )
+    assert name == "fraction of 2000 level courses taken so far"
+    assert (
+        short_desc
+        == "Share of all 2000 level courses a student took out of all courses they have taken up to that term"
+    )
+    assert long_desc is not None
+    assert "2000 level" in long_desc
+    assert "200 level" not in long_desc
+
+    assert "0000 or 1000 level" in widened["frac_courses_course_level_0_1"]["long_desc"]
+    assert "3000 or 4000 level" in widened["cummean_course_level_mean"]["long_desc"]
+    assert "1000 and 4000 level" in widened["cumstd_course_level_mean"]["long_desc"]
+    assert widened["num_courses"] == table["num_courses"]
+    assert "200 level" in table["cumfrac_num_courses_course_level_2"]["name"]
+
+
+def test_apply_course_level_labels_keeps_three_digits_by_default():
+    table = {
+        "cumfrac_num_courses_course_level_2": {
+            "name": "fraction of 200 level courses taken so far",
+            "short_desc": "Share of all 200 level courses",
+            "long_desc": "200 level courses",
+        }
+    }
+    assert apply_course_level_labels(table, 3) is table
+    assert apply_course_level_labels(None, 4) is None
+
+
+def test_course_number_digits_from_config():
+    class _Features:
+        course_number_digits = 4
+
+    class _Preprocessing:
+        features = _Features()
+
+    class _Cfg:
+        preprocessing = _Preprocessing()
+
+    assert course_number_digits_from_config(_Cfg()) == 4
+    assert course_number_digits_from_config(object()) == 3
 
 
 @pytest.fixture

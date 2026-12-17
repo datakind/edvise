@@ -55,7 +55,10 @@ from edvise.shared.validation import (
 )
 
 
-from edvise.modeling.inference import is_feature_defined_in_table
+from edvise.modeling.inference import (
+    course_number_digits_from_config,
+    is_feature_defined_in_table,
+)
 from edvise.scripts.predictions_h2o import (
     PredConfig,
     PredPaths,
@@ -680,6 +683,7 @@ class TrainingTask:
             random_state=self.cfg.random_state,
             classification_threshold=classification_threshold,
             schema_type=self.spec.schema_type,
+            course_number_digits=course_number_digits_from_config(self.cfg),
         )
         paths = PredPaths(features_table_path=self.spec.features_table_path)
 

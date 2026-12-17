@@ -30,6 +30,8 @@ include_pre_cohort_courses = false
 min_passing_grade = 1.0
 min_num_credits_full_time = 12
 course_level_pattern = '^(?:[A-Z_-]+)?(?P<course_level>\d)\d{2}(?:-?[A-Z\d]+)?$'
+# Digits in course numbers for feature labels: 3 = "200 level", 4 = "2000 level".
+# course_number_digits = 4
 core_terms = ["FALL", "SPRING"]
 # Term that starts the academic year: "FALL" (default; Summer ends YYYY-YY) or "SUMMER".
 # first_term_of_year = "FALL"

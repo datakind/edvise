@@ -49,6 +49,7 @@ class PredConfig:
     random_state: int
     classification_threshold: float = 0.5
     schema_type: str | None = None
+    course_number_digits: int = 3
 
 
 @dataclass
@@ -69,11 +70,16 @@ class PredOutputs:
     pred_labels: pd.Series
 
 
-def load_features_table(path: str | None) -> pd.DataFrame | None:
+def load_features_table(
+    path: str | None, course_number_digits: int = 3
+) -> pd.DataFrame | None:
     if not path:
         return None
     try:
-        ft = dataio.read.read_features_table(file_path=path)
+        ft = inference.apply_course_level_labels(
+            dataio.read.read_features_table(file_path=path),
+            course_number_digits,
+        )
         logging.info("Loaded features table from %s", path)
         return ft
     except Exception as e:
@@ -275,7 +281,9 @@ def run_predictions(
     df_modeling: pd.DataFrame | None = None,
     test_sample_cap: int = 200,
 ) -> PredOutputs:
-    ft = load_features_table(pred_paths.features_table_path)
+    ft = load_features_table(
+        pred_paths.features_table_path, pred_cfg.course_number_digits
+    )
     model, model_feature_names = load_model_and_features(pred_cfg.model_run_id)
     imp = imputer_for_run(pred_cfg.model_run_id)
     cal = calibrator_for_run(pred_cfg.model_run_id)

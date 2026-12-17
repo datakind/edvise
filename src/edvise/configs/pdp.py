@@ -213,6 +213,13 @@ class FeaturesConfig(pyd.BaseModel):
             "from a PDP course_number field"
         ),
     )
+    course_number_digits: t.Literal[3, 4] = pyd.Field(
+        default=3,
+        description=(
+            "Digits in the institution's course numbers, used only to label "
+            "course-level features. 3 renders '200 level'; 4 renders '2000 level'."
+        ),
+    )
     core_terms: set[str] = pyd.Field(
         default=constants.DEFAULT_CORE_TERMS,
         description=(
