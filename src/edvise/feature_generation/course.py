@@ -134,6 +134,19 @@ def course_completed(df: pd.DataFrame, *, col: str = "grade") -> pd.Series:
     return ~(df[col].astype("string").isin(INCOMPLETE_GRADE_CODES))
 
 
+def infer_course_number_digits(numbers: pd.Series) -> int:
+    """Return 4 when at least half of course numbers have a 4-digit run, else 3.
+
+    ``101`` and ``ENG101A`` count as 3. ``1200`` and ``ENG 1200`` count as 4.
+    Short or missing numbers do not shrink labels below 3 digits.
+    """
+    widths = numbers.astype("string").str.extract(r"(\d+)", expand=False).str.len()
+    widths = widths.dropna()
+    if widths.empty:
+        return 3
+    return 4 if float((widths >= 4).mean()) >= 0.5 else 3
+
+
 def course_level(
     df: pd.DataFrame, *, col: str = "course_number", pattern: str
 ) -> pd.Series:

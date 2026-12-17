@@ -21,12 +21,6 @@ MAX_STUDENTS_FEATURES_WITH_MOST_IMPACT = 4000
 _COURSE_LEVEL_TOKEN = re.compile(r"\b([0-9])00\b")
 
 
-def course_number_digits_from_config(cfg: object) -> int:
-    """Read ``preprocessing.features.course_number_digits`` (3 or 4)."""
-    features = getattr(getattr(cfg, "preprocessing", None), "features", None)
-    return 4 if getattr(features, "course_number_digits", 3) == 4 else 3
-
-
 def apply_course_level_labels(
     features_table: dict[str, dict[str, str]] | None,
     course_number_digits: int = 3,

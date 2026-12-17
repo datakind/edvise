@@ -55,10 +55,10 @@ from edvise.shared.validation import (
 )
 
 
-from edvise.modeling.inference import (
-    course_number_digits_from_config,
-    is_feature_defined_in_table,
+from edvise.feature_generation.assemble_student_terms import (
+    course_number_digits_for_run,
 )
+from edvise.modeling.inference import is_feature_defined_in_table
 from edvise.scripts.predictions_h2o import (
     PredConfig,
     PredPaths,
@@ -641,7 +641,9 @@ class TrainingTask:
                 return configured_path
         return f"{self.args.gold_table_path}.advisor_output"
 
-    def make_predictions(self, df_modeling: pd.DataFrame) -> None:
+    def make_predictions(
+        self, df_modeling: pd.DataFrame, course_number_digits: int = 3
+    ) -> None:
         if self.cfg.model is None:
             raise ValueError("cfg.model is required for predictions")
         if self.cfg.inference is None:
@@ -683,7 +685,7 @@ class TrainingTask:
             random_state=self.cfg.random_state,
             classification_threshold=classification_threshold,
             schema_type=self.spec.schema_type,
-            course_number_digits=course_number_digits_from_config(self.cfg),
+            course_number_digits=course_number_digits,
         )
         paths = PredPaths(features_table_path=self.spec.features_table_path)
 
@@ -948,7 +950,10 @@ class TrainingTask:
         )
 
         logging.info("Generating training predictions & SHAP values")
-        self.make_predictions(df_modeling=df_modeling)
+        self.make_predictions(
+            df_modeling=df_modeling,
+            course_number_digits=course_number_digits_for_run(current_run_path),
+        )
 
         logging.info("Validate training tables were created for FE")
         self.validate_train_tables(

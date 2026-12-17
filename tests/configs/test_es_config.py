@@ -1,11 +1,4 @@
-from edvise.configs.es import ESProjectConfig, FeaturesConfig as ESFeaturesConfig
-from edvise.configs.pdp import FeaturesConfig as PDPFeaturesConfig
-
-
-def test_course_number_digits_defaults_to_three_and_accepts_four() -> None:
-    for features_cls in (ESFeaturesConfig, PDPFeaturesConfig):
-        assert features_cls().course_number_digits == 3
-        assert features_cls(course_number_digits=4).course_number_digits == 4
+from edvise.configs.es import ESProjectConfig
 
 
 def test_es_default_student_group_cols_use_edvise_column_names() -> None:

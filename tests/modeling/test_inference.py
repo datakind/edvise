@@ -3,12 +3,15 @@ import pandas as pd
 import pytest
 
 from edvise.dataio.read import read_features_table
+from edvise.feature_generation.assemble_student_terms import (
+    course_number_digits_for_run,
+)
+from edvise.feature_generation.course import infer_course_number_digits
 from edvise.modeling.inference import (
     MAX_STUDENTS_FEATURES_WITH_MOST_IMPACT,
     _as_excel_csv_text,
     _get_mapped_feature_name,
     apply_course_level_labels,
-    course_number_digits_from_config,
     format_dataframe_for_excel_csv,
     is_feature_defined_in_table,
     select_top_features_for_display,
@@ -506,18 +509,26 @@ def test_apply_course_level_labels_keeps_three_digits_by_default():
     assert apply_course_level_labels(None, 4) is None
 
 
-def test_course_number_digits_from_config():
-    class _Features:
-        course_number_digits = 4
+@pytest.mark.parametrize(
+    ["numbers", "exp"],
+    [
+        (["101", "201", "ENG301A"], 3),
+        (["1200", "ENG 2001", "MATH1100"], 4),
+        (["101", "2001"], 4),
+        (["101", "102", "2001"], 3),
+        ([None, ""], 3),
+    ],
+)
+def test_infer_course_number_digits(numbers, exp):
+    assert infer_course_number_digits(pd.Series(numbers)) == exp
 
-    class _Preprocessing:
-        features = _Features()
 
-    class _Cfg:
-        preprocessing = _Preprocessing()
-
-    assert course_number_digits_from_config(_Cfg()) == 4
-    assert course_number_digits_from_config(object()) == 3
+def test_course_number_digits_for_run(tmp_path):
+    assert course_number_digits_for_run(tmp_path) == 3
+    pd.DataFrame({"course_number": ["1200", "2001", "ENG1100"]}).to_parquet(
+        tmp_path / "df_course_standardized.parquet"
+    )
+    assert course_number_digits_for_run(tmp_path) == 4
 
 
 @pytest.fixture

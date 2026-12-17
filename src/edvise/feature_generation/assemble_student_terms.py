@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import typing as t
 
 import pandas as pd
 
 from edvise import feature_generation, utils
-from edvise.feature_generation.course import GradeSemantics
 from edvise.dataio.read import read_resolved_parquet
 from edvise.feature_generation.column_names import (
     CohortInputColumns,
@@ -21,12 +21,39 @@ from edvise.feature_generation.column_names import (
     StudentTermAggregateSpec,
     TermFeatureSpec,
 )
+from edvise.feature_generation.course import GradeSemantics, infer_course_number_digits
+from edvise.shared.logger import local_fs_path
 from edvise.shared.validation import require, warn_if
+
+LOGGER = logging.getLogger(__name__)
+_STANDARDIZED_COURSE_NAME = "df_course_standardized.parquet"
+
+
+def course_number_digits_for_run(
+    run_path: str, *, column: str = "course_number"
+) -> int:
+    """Infer 3- or 4-digit course-level labels from the run's course file."""
+    path = local_fs_path(os.path.join(run_path, _STANDARDIZED_COURSE_NAME))
+    if not os.path.isfile(path):
+        LOGGER.info("No %s; course-level labels stay 3 digits", path)
+        return 3
+    try:
+        numbers = pd.read_parquet(path, columns=[column])[column]
+    except (OSError, KeyError, ValueError):
+        LOGGER.info(
+            "Could not read %s from %s; course-level labels stay 3 digits",
+            column,
+            path,
+        )
+        return 3
+    digits = infer_course_number_digits(numbers)
+    LOGGER.info("Course numbers use %s digits for feature labels", digits)
+    return digits
 
 
 def read_standardized_silver_pair(run_path: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Read standardized course/cohort parquet inputs from a run folder."""
-    course_path = os.path.join(run_path, "df_course_standardized.parquet")
+    course_path = os.path.join(run_path, _STANDARDIZED_COURSE_NAME)
     cohort_path = os.path.join(run_path, "df_cohort_standardized.parquet")
     return read_resolved_parquet(course_path), read_resolved_parquet(cohort_path)
 

@@ -55,8 +55,10 @@ from edvise.shared.schema_type import (
 )
 from edvise.utils import emails
 from edvise.utils.databricks import get_spark_session
+from edvise.feature_generation.assemble_student_terms import (
+    course_number_digits_for_run,
+)
 from edvise.modeling.inference import (
-    course_number_digits_from_config,
     features_box_whiskers_table,
     sample_features_with_most_impact_students,
     top_n_features,
@@ -364,6 +366,7 @@ class ModelInferenceTask:
             )
         )
         logging.info("Using classification threshold: %s", classification_threshold)
+        course_number_digits = course_number_digits_for_run(current_run_path)
 
         pred_cfg = PredConfig(
             model_run_id=self.model_run_id,
@@ -379,7 +382,7 @@ class ModelInferenceTask:
             cfg_inference_params=inference_params,
             classification_threshold=classification_threshold,
             schema_type=self.args.schema_type,
-            course_number_digits=course_number_digits_from_config(self.cfg),
+            course_number_digits=course_number_digits,
         )
         # Choose the correct features table path your project uses
         features_table_path = self.features_table_path
@@ -416,7 +419,6 @@ class ModelInferenceTask:
         )
 
         logging.info("Creating FE tables")
-        course_number_digits = course_number_digits_from_config(self.cfg)
         inference_features_with_most_impact = top_n_features(
             grouped_features=out.grouped_features,
             unique_ids=out.unique_ids,
