@@ -89,29 +89,56 @@ def register_metric_sections(card, registry):
         Returns a markdown string describing the classification threshold used for predictions.
         The threshold is retrieved from MLflow run parameters (logged during training) or from config.
         """
-        # Try to get threshold from MLflow run params first
+        # Try to get threshold + selection strategy from MLflow run params first
         threshold = None
+        strategy = None
+        selection_split = None
+        fallback_reason = None
         try:
             if hasattr(card, "run_id") and card.run_id:
                 run = card.client.get_run(card.run_id)
-                if "classification_threshold" in run.data.params:
-                    threshold = float(run.data.params["classification_threshold"])
+                params = run.data.params
+                if "classification_threshold" in params:
+                    threshold = float(params["classification_threshold"])
+                strategy = params.get("classification_threshold_strategy")
+                selection_split = params.get("classification_threshold_selection_split")
+                fallback_reason = params.get("classification_threshold_fallback_reason")
         except Exception:
             pass
 
         # Fallback to config if not found in MLflow
+        modeling = getattr(card.cfg, "modeling", None)
+        training = getattr(modeling, "training", None)
         if threshold is None:
-            modeling = getattr(card.cfg, "modeling", None)
-            training = getattr(modeling, "training", None)
             if training:
                 threshold = getattr(training, "classification_threshold", 0.5)
             else:
                 threshold = 0.5
+        if strategy is None and training is not None:
+            strategy = getattr(training, "classification_threshold_strategy", "fixed")
+
+        # Format using existing model-card threshold formatter
+        threshold_display = card.format.format_threshold(threshold)
+
+        # Stakeholder-friendly wording only when Youden-J actually optimized
+        selection_note = ""
+        if strategy == "youden_j" and not fallback_reason:
+            split_txt = (
+                "validation"
+                if selection_split in (None, "validate")
+                else selection_split
+            )
+            selection_note = (
+                f"{card.format.indent_level(2)}- This cutoff was selected automatically "
+                f"on the {split_txt} data to balance identifying students who need "
+                f"support against incorrectly flagging students who do not.\n"
+            )
 
         threshold_note = (
-            f"{card.format.indent_level(1)}- A [classification threshold](#glossary-classification-threshold) of {threshold} was used to convert "
+            f"{card.format.indent_level(1)}- A [classification threshold](#glossary-classification-threshold) of {threshold_display} was used to convert "
             f"predicted probabilities into final binary classifications. The model produces a probability that a student needs support. "
-            f"If this probability is greater than or equal to {threshold}, the student is classified as needing support.\n"
+            f"If this probability is greater than or equal to {threshold_display}, the student is classified as needing support.\n"
+            f"{selection_note}"
             f"{card.format.indent_level(2)}- Lower thresholds (e.g., 0.4) increase [recall](#glossary-recall), meaning fewer students who need support are missed, "
             f"but more students may be flagged unnecessarily.\n"
             f"{card.format.indent_level(2)}- Higher thresholds (e.g., 0.6) increase [precision](#glossary-precision), meaning flagged students are more likely to truly need support, "

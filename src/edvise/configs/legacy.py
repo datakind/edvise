@@ -4,6 +4,7 @@ import warnings
 
 import pydantic as pyd
 
+from edvise.configs.feature_selection import FeatureSelectionConfig
 from edvise.data_audit.custom_cleaning import CleaningConfig
 
 # allowed primary metrics for h2o
@@ -536,48 +537,10 @@ class SelectionConfig(pyd.BaseModel):
 
 
 class ModelingConfig(pyd.BaseModel):
-    feature_selection: t.Optional["FeatureSelectionConfig"] = None
+    feature_selection: t.Optional[FeatureSelectionConfig] = None
     training: "TrainingConfig"
     evaluation: t.Optional["EvaluationConfig"] = None
     bias_mitigation: t.Optional["BiasMitigationConfig"] = None
-
-
-class FeatureSelectionConfig(pyd.BaseModel):
-    """
-    See Also:
-        - :func:`modeling.feature_selection.select_features()`
-    """
-
-    force_include_cols: t.Optional[list[str]] = None
-    incomplete_threshold: float = pyd.Field(
-        default=0.2,
-        description=(
-            "Max fraction of nulls allowed for a feature to be kept. "
-            "Config may set a stricter (lower) value; values above 0.2 are capped."
-        ),
-    )
-    low_variance_threshold: float = pyd.Field(
-        default=0.0,
-        description=(
-            "Deprecated and ignored. Kept for compatibility with existing configs "
-            "and model cards. A non-zero value does not change feature selection."
-        ),
-    )
-    collinear_threshold: t.Optional[float] = 10.0
-
-    @pyd.field_validator("incomplete_threshold", mode="after")
-    @classmethod
-    def _cap_incomplete_threshold(cls, value: float) -> float:
-        max_threshold = 0.2
-        if value > max_threshold:
-            warnings.warn(
-                f"incomplete_threshold={value} exceeds max {max_threshold}; "
-                "capping for feature selection",
-                UserWarning,
-                stacklevel=2,
-            )
-            return max_threshold
-        return value
 
 
 class TrainingConfig(pyd.BaseModel):
@@ -620,10 +583,33 @@ class TrainingConfig(pyd.BaseModel):
         description=(
             "Classification threshold for converting probabilities to binary predictions. "
             "Must be a multiple of 0.05 (e.g., 0.40, 0.45, 0.50). "
-            "This constraint ensures easier interpretation for institutional stakeholders and simplifies implementation. "
-            "Lower thresholds (e.g., 0.4) increase recall and sensitivity to the positive class (students needing support), "
-            "resulting in more students identified for intervention. Higher thresholds (e.g., 0.6) increase precision "
+            "Used directly when classification_threshold_strategy='fixed', and as a fallback "
+            "when strategy='youden_j' cannot select a threshold. "
+            "Lower thresholds (e.g., 0.4) increase recall and sensitivity to the positive class "
+            "(students needing support). Higher thresholds (e.g., 0.6) increase precision "
             "and reduce false positives. Default is 0.5."
+        ),
+    )
+    classification_threshold_strategy: t.Literal["fixed", "youden_j"] = pyd.Field(
+        default="fixed",
+        description=(
+            "How to choose the classification threshold. "
+            "'fixed' uses classification_threshold as-is. "
+            "'youden_j' selects the multiple of 0.05 on the validation split that maximizes "
+            "Youden's J (TPR - FPR) after calibration (when enabled), then applies that "
+            "resolved threshold to all splits and inference. Falls back to 'fixed' when "
+            "either validation class has fewer than "
+            "classification_threshold_min_class_count examples."
+        ),
+    )
+    classification_threshold_min_class_count: int = pyd.Field(
+        default=1000,
+        ge=1,
+        description=(
+            "Minimum number of positive and negative examples required on the validation "
+            "split before classification_threshold_strategy='youden_j' will optimize. "
+            "If either class count is below this value, the configured "
+            "classification_threshold is used instead. Default is 1000."
         ),
     )
 

@@ -114,14 +114,20 @@ def update_run_metadata(
     run_id: str,
     experiment_id: str,
     extra_save_paths: list[str] | None = None,
+    classification_threshold: float | None = None,
 ) -> None:
-    """Update run metadata (run_id and experiment_id) in the config."""
+    """Update run metadata (run_id, experiment_id, and optional threshold) in the config."""
+    updates: dict[tuple[str, ...], Any] = {
+        ("model", "run_id"): run_id,
+        ("model", "experiment_id"): experiment_id,
+    }
+    if classification_threshold is not None:
+        updates[("modeling", "training", "classification_threshold")] = float(
+            classification_threshold
+        )
     update_save_confirm_fields(
         config_path=config_path,
-        updates={
-            ("model", "run_id"): run_id,
-            ("model", "experiment_id"): experiment_id,
-        },
+        updates=updates,
         extra_save_paths=extra_save_paths,
     )
 
