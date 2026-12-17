@@ -68,11 +68,12 @@ class PredOutputs:
     unique_ids: pd.Series
     pred_probs: pd.Series
     pred_labels: pd.Series
+    features_table: dict[str, dict[str, str]] | None = None
 
 
 def load_features_table(
     path: str | None, course_level_labels: dict[int, str] | None = None
-) -> pd.DataFrame | None:
+) -> dict[str, dict[str, str]] | None:
     if not path:
         return None
     try:
@@ -414,4 +415,5 @@ def run_predictions(
         unique_ids=unique_ids,
         pred_probs=pred_probs,
         pred_labels=pred_labels,
+        features_table=ft,
     )

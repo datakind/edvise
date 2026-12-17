@@ -35,17 +35,21 @@ def apply_course_level_labels(
     """
     if features_table is None or not course_level_labels:
         return features_table
-    labels = {int(level): text for level, text in course_level_labels.items()}
+    # Skip a level whose course IDs already match the 3-digit text.
+    written = {
+        int(level): text
+        for level, text in course_level_labels.items()
+        if text != f"{int(level)}00"
+    }
+    if not written:
+        return features_table
 
     def _fill(text: str, levels: set[int] | None) -> str:
         def _replace(match: re.Match[str]) -> str:
             digit = int(match.group(1))
             if levels is not None and digit not in levels:
                 return match.group(0)
-            label = labels.get(digit)
-            if not label or label == match.group(0):
-                return match.group(0)
-            return label
+            return written.get(digit, match.group(0))
 
         return _COURSE_LEVEL_TOKEN.sub(_replace, text)
 
@@ -56,6 +60,9 @@ def apply_course_level_labels(
             continue
         named = _FEATURE_KEY_LEVELS.search(key)
         levels = {int(part) for part in named.group(1).split("_")} if named else None
+        if levels is not None and levels.isdisjoint(written):
+            relabeled[key] = entry
+            continue
         relabeled[key] = {
             field: _fill(value, levels) if isinstance(value, str) else value
             for field, value in entry.items()
@@ -674,11 +681,13 @@ def top_n_features(
     n: int = 10,
     schema_type: str | None = None,
     course_level_labels: dict[int, str] | None = None,
+    features_table: dict[str, dict[str, str]] | None = None,
 ) -> pd.DataFrame:
-    features_table = apply_course_level_labels(
-        dataio.read.read_features_table(features_table_path),
-        course_level_labels,
-    )
+    if features_table is None:
+        features_table = apply_course_level_labels(
+            dataio.read.read_features_table(features_table_path),
+            course_level_labels,
+        )
     try:
         top_n_shap_features = top_shap_features(
             features=grouped_features,
@@ -704,11 +713,13 @@ def features_box_whiskers_table(
     features_table_path: str,
     schema_type: str | None = None,
     course_level_labels: dict[int, str] | None = None,
+    features_table: dict[str, dict[str, str]] | None = None,
 ) -> pd.DataFrame:
-    features_table = apply_course_level_labels(
-        dataio.read.read_features_table(features_table_path),
-        course_level_labels,
-    )
+    if features_table is None:
+        features_table = apply_course_level_labels(
+            dataio.read.read_features_table(features_table_path),
+            course_level_labels,
+        )
     try:
         feature_boxstats = top_feature_boxstats(
             features=features,

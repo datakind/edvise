@@ -426,6 +426,7 @@ class ModelInferenceTask:
             features_table_path=features_table_path,
             schema_type=self.args.schema_type,
             course_level_labels=course_level_labels,
+            features_table=out.features_table,
         ).merge(support_scores, on="student_id", how="left")
         inference_features_with_most_impact = sample_features_with_most_impact_students(
             inference_features_with_most_impact
@@ -437,6 +438,7 @@ class ModelInferenceTask:
             features_table_path=features_table_path,
             schema_type=self.args.schema_type,
             course_level_labels=course_level_labels,
+            features_table=out.features_table,
         )
 
         logging.info("Writing FE tables")

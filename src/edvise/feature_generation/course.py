@@ -135,25 +135,23 @@ def course_completed(df: pd.DataFrame, *, col: str = "grade") -> pd.Series:
 
 
 def course_level_labels(numbers: pd.Series) -> dict[int, str]:
-    """Label for each course level, from the course IDs in that level.
+    """Label for each course level, from the distinct course IDs in that level.
 
-    The first digit run is the course ID (``ENG 5100A`` → ``5100``). Its first
-    digit is the feature key's level (``course_level_5``), and the label is that
-    digit padded to the ID's length (``5100`` → ``5000``, ``210`` → ``200``).
-    A level whose IDs have more than one length keeps each width (``500 or 5000``).
+    ``ENG 5100A`` → course ID ``5100`` → feature ``course_level_5`` → ``5000``.
+    ``210`` → ``course_level_2`` → ``200``. Several lengths stay in one label
+    (``500 or 5000``).
     """
     course_ids = numbers.astype("string").str.extract(r"(\d+)", expand=False).dropna()
-    course_ids = course_ids[course_ids.str.len() >= 3]
-    if course_ids.empty:
-        return {}
-    pairs = pd.DataFrame(
-        {"level": course_ids.str[0], "width": course_ids.str.len()}
-    ).drop_duplicates()
-    labels: dict[int, str] = {}
-    for digit, group in pairs.groupby("level", sort=True):
-        stems = [f"{digit}{'0' * (int(width) - 1)}" for width in sorted(group["width"])]
-        labels[int(digit)] = " or ".join(stems)
-    return labels
+    course_ids = course_ids[course_ids.str.len() >= 3].drop_duplicates()
+    widths: dict[int, set[int]] = {}
+    for course_id in course_ids:
+        widths.setdefault(int(course_id[0]), set()).add(len(course_id))
+    return {
+        level: " or ".join(
+            f"{level}{'0' * (width - 1)}" for width in sorted(level_widths)
+        )
+        for level, level_widths in sorted(widths.items())
+    }
 
 
 def course_level(
