@@ -134,17 +134,21 @@ def course_completed(df: pd.DataFrame, *, col: str = "grade") -> pd.Series:
     return ~(df[col].astype("string").isin(INCOMPLETE_GRADE_CODES))
 
 
-def infer_course_number_digits(numbers: pd.Series) -> int:
-    """Return 4 when at least half of course numbers have a 4-digit run, else 3.
+def infer_four_digit_course_levels(numbers: pd.Series) -> set[int]:
+    """Course-level digits whose own course IDs are four digits.
 
-    ``101`` and ``ENG101A`` count as 3. ``1200`` and ``ENG 1200`` count as 4.
-    Short or missing numbers do not shrink labels below 3 digits.
+    The first digit run in each course number is its ID (``ENG 5100A`` → ``5100``).
+    That run's first digit is the level. A level is included when at least half of
+    its IDs have four or more digits, so ``210`` stays a 200-level label and
+    ``5100`` becomes a 5000-level label in the same catalog.
     """
-    widths = numbers.astype("string").str.extract(r"(\d+)", expand=False).str.len()
-    widths = widths.dropna()
-    if widths.empty:
-        return 3
-    return 4 if float((widths >= 4).mean()) >= 0.5 else 3
+    course_ids = numbers.astype("string").str.extract(r"(\d+)", expand=False).dropna()
+    if course_ids.empty:
+        return set()
+    level = course_ids.str[0].astype(int)
+    four_digit = course_ids.str.len() >= 4
+    share = four_digit.groupby(level).mean()
+    return {int(digit) for digit, frac in share.items() if frac >= 0.5}
 
 
 def course_level(

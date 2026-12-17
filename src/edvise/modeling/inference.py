@@ -23,19 +23,26 @@ _COURSE_LEVEL_TOKEN = re.compile(r"\b([0-9])00\b")
 
 def apply_course_level_labels(
     features_table: dict[str, dict[str, str]] | None,
-    course_number_digits: int = 3,
+    four_digit_levels: set[int] | None = None,
 ) -> dict[str, dict[str, str]] | None:
-    """Widen course-level labels when the school uses 4-digit course numbers.
+    """Widen course-level labels for levels whose course IDs are four digits.
 
-    Feature keys stay ``course_level_2``. Only name and description text on
-    keys that contain ``course_level`` change: ``200`` becomes ``2000``.
+    Feature keys stay ``course_level_2``. A level in ``four_digit_levels``
+    changes only its own token: ``2`` makes ``200`` into ``2000``, and ``5``
+    makes ``500`` into ``5000``. Other levels in the same table stay 3 digits.
     """
-    if features_table is None or course_number_digits != 4:
+    if features_table is None or not four_digit_levels:
         return features_table
-    zeros = "000"
+    wide = {int(level) for level in four_digit_levels}
 
     def _widen(text: str) -> str:
-        return _COURSE_LEVEL_TOKEN.sub(lambda match: f"{match.group(1)}{zeros}", text)
+        def _replace(match: re.Match[str]) -> str:
+            digit = int(match.group(1))
+            if digit not in wide:
+                return match.group(0)
+            return f"{digit}000"
+
+        return _COURSE_LEVEL_TOKEN.sub(_replace, text)
 
     relabeled: dict[str, dict[str, str]] = {}
     for key, entry in features_table.items():
@@ -659,11 +666,11 @@ def top_n_features(
     features_table_path: str,
     n: int = 10,
     schema_type: str | None = None,
-    course_number_digits: int = 3,
+    four_digit_course_levels: set[int] | None = None,
 ) -> pd.DataFrame:
     features_table = apply_course_level_labels(
         dataio.read.read_features_table(features_table_path),
-        course_number_digits,
+        four_digit_course_levels,
     )
     try:
         top_n_shap_features = top_shap_features(
@@ -689,11 +696,11 @@ def features_box_whiskers_table(
     shap_values: npt.NDArray[np.float64],
     features_table_path: str,
     schema_type: str | None = None,
-    course_number_digits: int = 3,
+    four_digit_course_levels: set[int] | None = None,
 ) -> pd.DataFrame:
     features_table = apply_course_level_labels(
         dataio.read.read_features_table(features_table_path),
-        course_number_digits,
+        four_digit_course_levels,
     )
     try:
         feature_boxstats = top_feature_boxstats(

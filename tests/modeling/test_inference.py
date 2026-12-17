@@ -4,9 +4,9 @@ import pytest
 
 from edvise.dataio.read import read_features_table
 from edvise.feature_generation.assemble_student_terms import (
-    course_number_digits_for_run,
+    four_digit_course_levels_for_run,
 )
-from edvise.feature_generation.course import infer_course_number_digits
+from edvise.feature_generation.course import infer_four_digit_course_levels
 from edvise.modeling.inference import (
     MAX_STUDENTS_FEATURES_WITH_MOST_IMPACT,
     _as_excel_csv_text,
@@ -473,9 +473,10 @@ def test_get_mapped_feature_name_with_metadata(feature_col, features_table, exp_
     # short/long may be None depending on table; just ensure tuple structure
 
 
-def test_apply_course_level_labels_uses_four_digits():
+def test_apply_course_level_labels_follows_each_level():
     table = read_features_table("shared/assets/features_table.toml")
-    widened = apply_course_level_labels(table, 4)
+    # 200-level and 500-level course IDs are four digits. 100-level IDs are not.
+    widened = apply_course_level_labels(table, {2, 5})
     assert widened is not None
 
     name, short_desc, long_desc = _get_mapped_feature_name(
@@ -490,45 +491,80 @@ def test_apply_course_level_labels_uses_four_digits():
     assert "2000 level" in long_desc
     assert "200 level" not in long_desc
 
-    assert "0000 or 1000 level" in widened["frac_courses_course_level_0_1"]["long_desc"]
-    assert "3000 or 4000 level" in widened["cummean_course_level_mean"]["long_desc"]
-    assert "1000 and 4000 level" in widened["cumstd_course_level_mean"]["long_desc"]
+    five_name, five_short, five_long = _get_mapped_feature_name(
+        "frac_courses_course_level_5", widened, metadata=True
+    )
+    assert five_name == "fraction of 5000 level courses taken this term"
+    assert five_short == "Share of a student's total courses that were 5000 level"
+    assert five_long is not None
+    assert "5000 level" in five_long
+    assert "500 level" not in five_long
+
+    one_name, _, _ = _get_mapped_feature_name(
+        "frac_courses_course_level_1", widened, metadata=True
+    )
+    assert one_name == "fraction of 100 level courses taken this term"
+    assert "300 or 400 level" in widened["cummean_course_level_mean"]["long_desc"]
+    assert "100 and 400 level" in widened["cumstd_course_level_mean"]["long_desc"]
     assert widened["num_courses"] == table["num_courses"]
     assert "200 level" in table["cumfrac_num_courses_course_level_2"]["name"]
+    assert "500 level" in table["frac_courses_course_level_5"]["name"]
 
 
-def test_apply_course_level_labels_keeps_three_digits_by_default():
+def test_apply_course_level_labels_mixes_widths_inside_one_description():
+    table = read_features_table("shared/assets/features_table.toml")
+    widened = apply_course_level_labels(table, {0, 3})
+    assert widened is not None
+    assert "0000 or 100 level" in widened["frac_courses_course_level_0_1"]["long_desc"]
+    assert (
+        "0000 or 100 level"
+        in widened["cumfrac_num_courses_course_level_0_1"]["short_desc"]
+    )
+    assert "3000 or 400 level" in widened["cummean_course_level_mean"]["long_desc"]
+    assert "100 and 400 level" in widened["cumstd_course_level_mean"]["long_desc"]
+
+
+def test_apply_course_level_labels_leaves_table_when_no_level_is_four_digits():
     table = {
-        "cumfrac_num_courses_course_level_2": {
-            "name": "fraction of 200 level courses taken so far",
-            "short_desc": "Share of all 200 level courses",
-            "long_desc": "200 level courses",
+        "frac_courses_course_level_5": {
+            "name": "fraction of 500 level courses taken this term",
+            "short_desc": "Share of a student's total courses that were 500 level",
+            "long_desc": "500 level courses",
         }
     }
-    assert apply_course_level_labels(table, 3) is table
-    assert apply_course_level_labels(None, 4) is None
+    assert apply_course_level_labels(table, None) is table
+    assert apply_course_level_labels(table, set()) is table
+    assert apply_course_level_labels(None, {5}) is None
 
 
 @pytest.mark.parametrize(
     ["numbers", "exp"],
     [
-        (["101", "201", "ENG301A"], 3),
-        (["1200", "ENG 2001", "MATH1100"], 4),
-        (["101", "2001"], 4),
-        (["101", "102", "2001"], 3),
-        ([None, ""], 3),
+        (["101", "210", "ENG301A"], set()),
+        (["1200", "ENG 2001", "MATH1100"], {1, 2}),
+        (["210", "220", "5100", "ENG5300A", "MATH 5001"], {5}),
+        (["500", "5000"], {5}),
+        (["500", "501", "5000"], set()),
+        (["098", "0100", "0120"], {0}),
+        (["12", "9", "101"], set()),
+        ([None, "", "not-a-course"], set()),
+        (["2001-01", "210", "4100", "4200"], {2, 4}),
     ],
 )
-def test_infer_course_number_digits(numbers, exp):
-    assert infer_course_number_digits(pd.Series(numbers)) == exp
+def test_infer_four_digit_course_levels(numbers, exp):
+    assert infer_four_digit_course_levels(pd.Series(numbers, dtype="object")) == exp
 
 
-def test_course_number_digits_for_run(tmp_path):
-    assert course_number_digits_for_run(tmp_path) == 3
-    pd.DataFrame({"course_number": ["1200", "2001", "ENG1100"]}).to_parquet(
+def test_four_digit_course_levels_for_run(tmp_path):
+    assert four_digit_course_levels_for_run(tmp_path) == set()
+    pd.DataFrame({"other": ["1200"]}).to_parquet(
         tmp_path / "df_course_standardized.parquet"
     )
-    assert course_number_digits_for_run(tmp_path) == 4
+    assert four_digit_course_levels_for_run(tmp_path) == set()
+    pd.DataFrame(
+        {"course_number": ["210", "220", "5100", "ENG5300", "101"]}
+    ).to_parquet(tmp_path / "df_course_standardized.parquet")
+    assert four_digit_course_levels_for_run(tmp_path) == {5}
 
 
 @pytest.fixture
