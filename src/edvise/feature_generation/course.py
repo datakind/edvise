@@ -134,21 +134,26 @@ def course_completed(df: pd.DataFrame, *, col: str = "grade") -> pd.Series:
     return ~(df[col].astype("string").isin(INCOMPLETE_GRADE_CODES))
 
 
-def infer_four_digit_course_levels(numbers: pd.Series) -> set[int]:
-    """Course-level digits whose own course IDs are four digits.
+def course_level_labels(numbers: pd.Series) -> dict[int, str]:
+    """Label for each course level, from the course IDs in that level.
 
-    The first digit run in each course number is its ID (``ENG 5100A`` → ``5100``).
-    That run's first digit is the level. A level is included when at least half of
-    its IDs have four or more digits, so ``210`` stays a 200-level label and
-    ``5100`` becomes a 5000-level label in the same catalog.
+    The first digit run is the course ID (``ENG 5100A`` → ``5100``). Its first
+    digit is the feature key's level (``course_level_5``), and the label is that
+    digit padded to the ID's length (``5100`` → ``5000``, ``210`` → ``200``).
+    A level whose IDs have more than one length keeps each width (``500 or 5000``).
     """
     course_ids = numbers.astype("string").str.extract(r"(\d+)", expand=False).dropna()
+    course_ids = course_ids[course_ids.str.len() >= 3]
     if course_ids.empty:
-        return set()
-    level = course_ids.str[0].astype(int)
-    four_digit = course_ids.str.len() >= 4
-    share = four_digit.groupby(level).mean()
-    return {int(digit) for digit, frac in share.items() if frac >= 0.5}
+        return {}
+    pairs = pd.DataFrame(
+        {"level": course_ids.str[0], "width": course_ids.str.len()}
+    ).drop_duplicates()
+    labels: dict[int, str] = {}
+    for digit, group in pairs.groupby("level", sort=True):
+        stems = [f"{digit}{'0' * (int(width) - 1)}" for width in sorted(group["width"])]
+        labels[int(digit)] = " or ".join(stems)
+    return labels
 
 
 def course_level(

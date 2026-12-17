@@ -56,7 +56,7 @@ from edvise.shared.validation import (
 
 
 from edvise.feature_generation.assemble_student_terms import (
-    four_digit_course_levels_for_run,
+    course_level_labels_for_run,
 )
 from edvise.modeling.inference import is_feature_defined_in_table
 from edvise.scripts.predictions_h2o import (
@@ -644,7 +644,7 @@ class TrainingTask:
     def make_predictions(
         self,
         df_modeling: pd.DataFrame,
-        four_digit_course_levels: set[int] | None = None,
+        course_level_labels: dict[int, str] | None = None,
     ) -> None:
         if self.cfg.model is None:
             raise ValueError("cfg.model is required for predictions")
@@ -687,7 +687,7 @@ class TrainingTask:
             random_state=self.cfg.random_state,
             classification_threshold=classification_threshold,
             schema_type=self.spec.schema_type,
-            four_digit_course_levels=four_digit_course_levels,
+            course_level_labels=course_level_labels,
         )
         paths = PredPaths(features_table_path=self.spec.features_table_path)
 
@@ -954,9 +954,7 @@ class TrainingTask:
         logging.info("Generating training predictions & SHAP values")
         self.make_predictions(
             df_modeling=df_modeling,
-            four_digit_course_levels=four_digit_course_levels_for_run(
-                current_run_path
-            ),
+            course_level_labels=course_level_labels_for_run(current_run_path),
         )
 
         logging.info("Validate training tables were created for FE")

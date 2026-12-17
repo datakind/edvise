@@ -23,7 +23,7 @@ from edvise.feature_generation.column_names import (
 )
 from edvise.feature_generation.course import (
     GradeSemantics,
-    infer_four_digit_course_levels,
+    course_level_labels,
 )
 from edvise.shared.logger import local_fs_path
 from edvise.shared.validation import require, warn_if
@@ -32,26 +32,26 @@ LOGGER = logging.getLogger(__name__)
 _STANDARDIZED_COURSE_NAME = "df_course_standardized.parquet"
 
 
-def four_digit_course_levels_for_run(
+def course_level_labels_for_run(
     run_path: str, *, column: str = "course_number"
-) -> set[int]:
-    """Levels to label with four digits, from this run's course IDs."""
+) -> dict[int, str]:
+    """Course-level labels for this run, from its course IDs."""
     path = local_fs_path(os.path.join(run_path, _STANDARDIZED_COURSE_NAME))
     if not os.path.isfile(path):
-        LOGGER.info("No %s; course-level labels stay 3 digits", path)
-        return set()
+        LOGGER.info("No %s; course-level labels stay as written", path)
+        return {}
     try:
         numbers = pd.read_parquet(path, columns=[column])[column]
     except (OSError, KeyError, ValueError):
         LOGGER.info(
-            "Could not read %s from %s; course-level labels stay 3 digits",
+            "Could not read %s from %s; course-level labels stay as written",
             column,
             path,
         )
-        return set()
-    levels = infer_four_digit_course_levels(numbers)
-    LOGGER.info("Four-digit course levels for feature labels: %s", sorted(levels))
-    return levels
+        return {}
+    labels = course_level_labels(numbers)
+    LOGGER.info("Course-level labels from course IDs: %s", labels)
+    return labels
 
 
 def read_standardized_silver_pair(run_path: str) -> tuple[pd.DataFrame, pd.DataFrame]:

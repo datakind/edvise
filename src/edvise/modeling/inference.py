@@ -16,31 +16,36 @@ DEFAULT_DISPLAY_DECIMALS = 2
 DEFAULT_INDICATOR_COLUMN_LABEL = "Indicator"
 SUPPORT_SCORE_COL = "Support Score"
 MAX_STUDENTS_FEATURES_WITH_MOST_IMPACT = 4000
-# Course-level copy is written for 3-digit numbers ("200 level"). A 4-digit
-# school keeps the same feature keys (first digit) and widens the label.
+# Course-level copy is written as 3-digit labels ("200 level"). The feature key
+# names the level (``course_level_5``); the course ID supplies the exact width.
 _COURSE_LEVEL_TOKEN = re.compile(r"\b([0-9])00\b")
+_FEATURE_KEY_LEVELS = re.compile(r"course_level_(\d(?:_\d)*)", re.IGNORECASE)
 
 
 def apply_course_level_labels(
     features_table: dict[str, dict[str, str]] | None,
-    four_digit_levels: set[int] | None = None,
+    course_level_labels: dict[int, str] | None = None,
 ) -> dict[str, dict[str, str]] | None:
-    """Widen course-level labels for levels whose course IDs are four digits.
+    """Fill course-level copy from each feature key and its course IDs.
 
-    Feature keys stay ``course_level_2``. A level in ``four_digit_levels``
-    changes only its own token: ``2`` makes ``200`` into ``2000``, and ``5``
-    makes ``500`` into ``5000``. Other levels in the same table stay 3 digits.
+    ``course_level_5`` with course ID ``5100`` reads ``5000``. ``course_level_2``
+    with course ID ``210`` stays ``200``. A key that names several levels
+    (``course_level_0_1``) fills each of those tokens. A key with no level digit
+    fills whichever level tokens its text mentions.
     """
-    if features_table is None or not four_digit_levels:
+    if features_table is None or not course_level_labels:
         return features_table
-    wide = {int(level) for level in four_digit_levels}
+    labels = {int(level): text for level, text in course_level_labels.items()}
 
-    def _widen(text: str) -> str:
+    def _fill(text: str, levels: set[int] | None) -> str:
         def _replace(match: re.Match[str]) -> str:
             digit = int(match.group(1))
-            if digit not in wide:
+            if levels is not None and digit not in levels:
                 return match.group(0)
-            return f"{digit}000"
+            label = labels.get(digit)
+            if not label or label == match.group(0):
+                return match.group(0)
+            return label
 
         return _COURSE_LEVEL_TOKEN.sub(_replace, text)
 
@@ -49,8 +54,10 @@ def apply_course_level_labels(
         if "course_level" not in key.lower() or not isinstance(entry, dict):
             relabeled[key] = entry
             continue
+        named = _FEATURE_KEY_LEVELS.search(key)
+        levels = {int(part) for part in named.group(1).split("_")} if named else None
         relabeled[key] = {
-            field: _widen(value) if isinstance(value, str) else value
+            field: _fill(value, levels) if isinstance(value, str) else value
             for field, value in entry.items()
         }
     return relabeled
@@ -666,11 +673,11 @@ def top_n_features(
     features_table_path: str,
     n: int = 10,
     schema_type: str | None = None,
-    four_digit_course_levels: set[int] | None = None,
+    course_level_labels: dict[int, str] | None = None,
 ) -> pd.DataFrame:
     features_table = apply_course_level_labels(
         dataio.read.read_features_table(features_table_path),
-        four_digit_course_levels,
+        course_level_labels,
     )
     try:
         top_n_shap_features = top_shap_features(
@@ -696,11 +703,11 @@ def features_box_whiskers_table(
     shap_values: npt.NDArray[np.float64],
     features_table_path: str,
     schema_type: str | None = None,
-    four_digit_course_levels: set[int] | None = None,
+    course_level_labels: dict[int, str] | None = None,
 ) -> pd.DataFrame:
     features_table = apply_course_level_labels(
         dataio.read.read_features_table(features_table_path),
-        four_digit_course_levels,
+        course_level_labels,
     )
     try:
         feature_boxstats = top_feature_boxstats(
