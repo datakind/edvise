@@ -511,6 +511,18 @@ def test_apply_course_level_labels_follows_the_feature_key_and_course_id():
         "frac_courses_course_level_1", widened, metadata=True
     )
     assert one_name == "fraction of 100 level courses taken this term"
+    num_name, _, _ = _get_mapped_feature_name(
+        "num_courses_course_level_5", widened, metadata=True
+    )
+    assert num_name == "number of 5000 level courses taken this term"
+    cum_name, _, _ = _get_mapped_feature_name(
+        "cumfrac_num_courses_course_level_5", widened, metadata=True
+    )
+    assert cum_name == "fraction of 5000 level courses taken so far"
+    count_name, _, _ = _get_mapped_feature_name(
+        "num_courses_course_level_2", widened, metadata=True
+    )
+    assert count_name == "number of 2000 level courses taken this term"
     assert "3000 or 400 level" in widened["cummean_course_level_mean"]["long_desc"]
     assert "100 and 400 level" in widened["cumstd_course_level_mean"]["long_desc"]
     assert widened["num_courses"] == table["num_courses"]
@@ -566,6 +578,57 @@ def test_apply_course_level_labels_keeps_every_width_in_one_feature():
     )
 
 
+def test_apply_course_level_labels_fills_only_the_levels_named_by_the_key():
+    table = {
+        "frac_courses_course_level_0_1": {
+            "name": "fraction of intro level courses taken this term",
+            "short_desc": "000 or 100 level, unlike 200 level",
+            "long_desc": "000 or 100 level",
+        }
+    }
+    labels = course_level_labels(pd.Series(["0100", "1100", "2100"]))
+    widened = apply_course_level_labels(table, labels)
+    assert widened is not None
+    assert (
+        widened["frac_courses_course_level_0_1"]["short_desc"]
+        == "0000 or 1000 level, unlike 200 level"
+    )
+    assert widened["frac_courses_course_level_0_1"]["long_desc"] == "0000 or 1000 level"
+    assert table["frac_courses_course_level_0_1"]["short_desc"].endswith("200 level")
+
+
+def test_apply_course_level_labels_does_not_widen_a_label_twice():
+    table = {
+        "frac_courses_course_level_5": {
+            "name": "fraction of 500 level courses taken this term",
+            "short_desc": "500 level",
+            "long_desc": "500 level",
+        }
+    }
+    once = apply_course_level_labels(table, {5: "5000"})
+    twice = apply_course_level_labels(once, {5: "5000"})
+    assert once is not None and twice is not None
+    assert (
+        twice["frac_courses_course_level_5"]["name"]
+        == "fraction of 5000 level courses taken this term"
+    )
+    assert twice["frac_courses_course_level_5"]["long_desc"] == "5000 level"
+
+
+def test_apply_course_level_labels_leaves_three_digit_labels_untouched():
+    table = {
+        "frac_courses_course_level_2": {
+            "name": "fraction of 200 level courses taken this term",
+            "short_desc": "200 level",
+            "long_desc": "200 level",
+        },
+        "num_courses": {"name": "number of courses taken this term"},
+    }
+    labels = course_level_labels(pd.Series(["210", "220", "210"]))
+    assert labels == {2: "200"}
+    assert apply_course_level_labels(table, labels) is table
+
+
 def test_apply_course_level_labels_leaves_table_when_there_are_no_course_ids():
     table = {
         "frac_courses_course_level_5": {
@@ -595,6 +658,13 @@ def test_apply_course_level_labels_leaves_table_when_there_are_no_course_ids():
         ([None, "", "not-a-course"], {}),
         (["2001-01", "210", "4100", "4200"], {2: "200 or 2000", 4: "4000"}),
         (["ENG 51000A"], {5: "50000"}),
+        (["5100", "5100", "5100", "510"], {5: "500 or 5000"}),
+        (["500", "5000", "50000"], {5: "500 or 5000 or 50000"}),
+        ([5100, 2200, 101], {1: "100", 2: "2000", 5: "5000"}),
+        (
+            [" 5100 ", "ENG  2001", "6000", "901"],
+            {2: "2000", 5: "5000", 6: "6000", 9: "900"},
+        ),
     ],
 )
 def test_course_level_labels(numbers, exp):
@@ -611,6 +681,10 @@ def test_course_level_labels_for_run(tmp_path):
         {"course_number": ["210", "220", "5100", "ENG5300", "101"]}
     ).to_parquet(tmp_path / "df_course_standardized.parquet")
     assert course_level_labels_for_run(tmp_path) == {1: "100", 2: "200", 5: "5000"}
+    pd.DataFrame({"course_number": ["5100", "5100", "510", "5100"]}).to_parquet(
+        tmp_path / "df_course_standardized.parquet"
+    )
+    assert course_level_labels_for_run(tmp_path) == {5: "500 or 5000"}
 
 
 @pytest.fixture
