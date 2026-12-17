@@ -134,6 +134,28 @@ def course_completed(df: pd.DataFrame, *, col: str = "grade") -> pd.Series:
     return ~(df[col].astype("string").isin(INCOMPLETE_GRADE_CODES))
 
 
+def course_level_labels(numbers: pd.Series) -> dict[int, str]:
+    """First digit of each course ID, padded to that ID's length.
+
+    ``ENG5100`` → ``5000``. ``210`` → ``200``. Several lengths stay together
+    (``500 or 5000``).
+    """
+    course_ids = numbers.dropna().astype("string").drop_duplicates()
+    course_ids = course_ids.str.extract(r"(\d+)", expand=False).dropna()
+    course_ids = course_ids[course_ids.str.len() >= 3].drop_duplicates()
+    if course_ids.empty:
+        return {}
+    widths: dict[int, set[int]] = {}
+    for course_id in course_ids:
+        widths.setdefault(int(course_id[0]), set()).add(len(course_id))
+    return {
+        level: " or ".join(
+            f"{level}{'0' * (width - 1)}" for width in sorted(level_widths)
+        )
+        for level, level_widths in sorted(widths.items())
+    }
+
+
 def course_level(
     df: pd.DataFrame, *, col: str = "course_number", pattern: str
 ) -> pd.Series:

@@ -55,6 +55,9 @@ from edvise.shared.schema_type import (
 )
 from edvise.utils import emails
 from edvise.utils.databricks import get_spark_session
+from edvise.feature_generation.assemble_student_terms import (
+    course_level_labels_for_run,
+)
 from edvise.modeling.inference import (
     features_box_whiskers_table,
     sample_features_with_most_impact_students,
@@ -363,6 +366,7 @@ class ModelInferenceTask:
             )
         )
         logging.info("Using classification threshold: %s", classification_threshold)
+        course_level_labels = course_level_labels_for_run(current_run_path)
 
         pred_cfg = PredConfig(
             model_run_id=self.model_run_id,
@@ -378,6 +382,7 @@ class ModelInferenceTask:
             cfg_inference_params=inference_params,
             classification_threshold=classification_threshold,
             schema_type=self.args.schema_type,
+            course_level_labels=course_level_labels,
         )
         # Choose the correct features table path your project uses
         features_table_path = self.features_table_path
@@ -420,6 +425,8 @@ class ModelInferenceTask:
             grouped_shap_values=out.grouped_contribs_df,
             features_table_path=features_table_path,
             schema_type=self.args.schema_type,
+            course_level_labels=course_level_labels,
+            features_table=out.features_table,
         ).merge(support_scores, on="student_id", how="left")
         inference_features_with_most_impact = sample_features_with_most_impact_students(
             inference_features_with_most_impact
@@ -430,6 +437,8 @@ class ModelInferenceTask:
             shap_values=out.grouped_contribs_df.values,
             features_table_path=features_table_path,
             schema_type=self.args.schema_type,
+            course_level_labels=course_level_labels,
+            features_table=out.features_table,
         )
 
         logging.info("Writing FE tables")
