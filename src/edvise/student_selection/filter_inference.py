@@ -276,12 +276,14 @@ def exclude_training_cohort_students(
         # Only training-cohort rows can be kept; skip the rest of the frame.
         still_open = _still_inside_intensity_window(
             df.loc[exclude_mask],
+            as_of_term=as_of_term,
             intensity_time_limits=intensity_time_limits,
             num_terms_in_year=num_terms_in_year,
             first_term_of_year=first_term_of_year,
             cohort_term_column=cohort_term_column,
             cohort_column=cohort_column,
             student_terms=student_terms,
+            all_rows=df,
             student_id_col=student_id_col,
         )
         n_kept = int(still_open.sum())
@@ -431,18 +433,42 @@ def _entry_checkpoint_for_open_window(
     return entry
 
 
+def _resolve_as_of_term_rank(
+    as_of_term: str,
+    *,
+    student_terms: pd.DataFrame | None,
+    df: pd.DataFrame,
+) -> float | None:
+    """Resolve ``as_of_term`` (e.g. 'spring 2025-26') to its numeric ``term_rank``."""
+    target_label = " ".join(as_of_term.strip().lower().split())
+    for source in (student_terms, df):
+        if source is None:
+            continue
+        if not {*_ACADEMIC_TERM_COLS, _TERM_RANK_COL}.issubset(source.columns):
+            continue
+        labels = _joined_labels(source, *_ACADEMIC_TERM_COLS)
+        ranks = pd.to_numeric(
+            source.loc[labels.eq(target_label), _TERM_RANK_COL], errors="coerce"
+        ).dropna()
+        if not ranks.empty:
+            return float(ranks.max())
+    return None
+
+
 def _still_inside_intensity_window(
     df: pd.DataFrame,
     *,
+    as_of_term: str,
     intensity_time_limits: IntensityTimeLimitsType,
     num_terms_in_year: int,
     first_term_of_year: str,
     cohort_term_column: str,
     cohort_column: str,
     student_terms: pd.DataFrame | None = None,
+    all_rows: pd.DataFrame | None = None,
     student_id_col: str = "student_id",
 ) -> pd.Series:
-    """True when the inference term is strictly before training's label boundary."""
+    """True when ``as_of_term`` is strictly before training's label boundary."""
     entry_ckpt = _entry_checkpoint_for_open_window(
         df,
         student_terms=student_terms,
@@ -450,10 +476,16 @@ def _still_inside_intensity_window(
         cohort_term_column=cohort_term_column,
         cohort_column=cohort_column,
     )
-    if entry_ckpt is None or _TERM_RANK_COL not in df.columns:
+    as_of_rank = _resolve_as_of_term_rank(
+        as_of_term,
+        student_terms=student_terms,
+        df=all_rows if all_rows is not None else df,
+    )
+    if entry_ckpt is None or as_of_rank is None:
         logging.warning(
-            "Missing cohort-entry checkpoint or %s; excluding training cohort rows.",
+            "Missing cohort-entry checkpoint or %s for as_of_term=%r; excluding training cohort rows.",
             _TERM_RANK_COL,
+            as_of_term,
         )
         return pd.Series(False, index=df.index)
 
@@ -468,8 +500,7 @@ def _still_inside_intensity_window(
         num_terms_in_year=num_terms_in_year,
         first_term_of_year=first_term_of_year,
     )
-    as_of_rank = pd.to_numeric(df[_TERM_RANK_COL], errors="coerce")
-    return as_of_rank.lt(ranked["student_max_term_rank"]).fillna(False)
+    return ranked["student_max_term_rank"].gt(as_of_rank).fillna(False)
 
 
 def graduation_open_window(

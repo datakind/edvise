@@ -341,23 +341,26 @@ def _checkpoint_row(
 
 def test_exclude_training_cohort_keeps_in_window_part_time():
     """As of spring 2025-26 a shared cohort drops labelable FT and keeps open PT."""
+    # Consistent 2-term/year calendar: spring 2021-22 = 0, fall 2023-24 = 3, spring 2025-26 = 8.
     df = pd.DataFrame(
         [
-            # FT fall 2023-24: 6 terms = 3.0 years → labelable
+            # FT fall 2023-24: entry=3, budget=6 → max_rank=8 ≤ 8 → labelable
             _checkpoint_row(
                 student_id=1,
                 cohort_term="FALL",
                 cohort="2023-24",
                 intensity="FULL-TIME",
+                term_rank=8,
             ),
-            # PT fall 2023-24: 3.0 years < 4.5 → still open, same training cohort
+            # PT fall 2023-24: entry=3, budget=9 → max_rank=11 > 8 → still open
             _checkpoint_row(
                 student_id=2,
                 cohort_term="FALL",
                 cohort="2023-24",
                 intensity="PART-TIME",
+                term_rank=8,
             ),
-            # PT spring 2021-22: 9 terms = 4.5 years → labelable
+            # PT spring 2021-22: entry=0, budget=9 → max_rank=8 ≤ 8 → labelable
             _checkpoint_row(
                 student_id=3,
                 cohort_term="SPRING",
@@ -371,6 +374,7 @@ def test_exclude_training_cohort_keeps_in_window_part_time():
                 cohort_term="FALL",
                 cohort="2021-22",
                 intensity="FULL-TIME",
+                term_rank=8,
             ),
         ]
     )
@@ -381,12 +385,14 @@ def test_exclude_training_cohort_keeps_in_window_part_time():
                 cohort_term="FALL",
                 cohort="2023-24",
                 intensity="FULL-TIME",
+                term_rank=3,
             ),
             _entry_term_row(
                 student_id=2,
                 cohort_term="FALL",
                 cohort="2023-24",
                 intensity="PART-TIME",
+                term_rank=3,
             ),
             _entry_term_row(
                 student_id=3,
@@ -400,6 +406,7 @@ def test_exclude_training_cohort_keeps_in_window_part_time():
                 cohort_term="FALL",
                 cohort="2021-22",
                 intensity="FULL-TIME",
+                term_rank=0,
             ),
             # Inference-term rows (must not drive the open-window budget).
             {
@@ -421,6 +428,73 @@ def test_exclude_training_cohort_keeps_in_window_part_time():
         student_id_col="id",
     )
     assert set(result["id"]) == {2, 4}
+
+
+def test_exclude_training_cohort_uses_as_of_term_not_checkpoint_term():
+    """Delayed training-cohort students whose checkpoint is earlier than as_of_term are still excluded."""
+    # 4-term/year calendar: fall 2022-23 = 12, fall 2024-25 = 20, spring 2025-26 = 26.
+    # FT 4-year budget = 15 terms → student_max_term_rank = 12 + 15 - 1 = 26.
+    # As of spring 2025-26 (rank 26), fall 2022-23 is labelable and must be excluded
+    # even when the student's checkpoint landed in fall 2024-25 (rank 20 < 26).
+    df = pd.DataFrame(
+        [
+            _checkpoint_row(
+                student_id=1,
+                cohort_term="FALL",
+                cohort="2022-23",
+                intensity="FULL-TIME",
+                ckpt_term="FALL",
+                ckpt_year="2024-25",
+                term_rank=20,
+            ),
+            _checkpoint_row(
+                student_id=2,
+                cohort_term="SPRING",
+                cohort="2022-23",
+                intensity="FULL-TIME",
+                ckpt_term="FALL",
+                ckpt_year="2024-25",
+                term_rank=20,
+            ),
+            _checkpoint_row(
+                student_id=3,
+                cohort_term="FALL",
+                cohort="2024-25",
+                intensity="FULL-TIME",
+                ckpt_term="SPRING",
+                ckpt_year="2025-26",
+                term_rank=26,
+            ),
+        ]
+    )
+    student_terms = pd.DataFrame(
+        [
+            _entry_term_row(
+                student_id=1,
+                cohort_term="FALL",
+                cohort="2022-23",
+                intensity="FULL-TIME",
+                term_rank=12,
+            ),
+            {
+                "id": 1,
+                "academic_term": "SPRING",
+                "academic_year": "2025-26",
+                "student_term_enrollment_intensity": "FULL-TIME",
+                "term_rank": 26,
+            },
+        ]
+    )
+    result = exclude_training_cohort_students(
+        df,
+        training_cohorts=["fall 2022-23"],
+        as_of_term="spring 2025-26",
+        intensity_time_limits={"FULL-TIME": [4.0, "year"]},
+        num_terms_in_year=4,
+        student_terms=student_terms,
+        student_id_col="id",
+    )
+    assert set(result["id"]) == {2, 3}
 
 
 def test_student_terms_open_window_uses_entry_intensity_on_sparse_index():
