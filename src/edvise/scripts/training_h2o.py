@@ -58,6 +58,7 @@ from edvise.shared.validation import (
 from edvise.feature_generation.assemble_student_terms import (
     course_level_labels_for_run,
 )
+from edvise.feature_generation.course import course_level_pattern_for_config
 from edvise.modeling.inference import is_feature_defined_in_table
 from edvise.scripts.predictions_h2o import (
     PredConfig,
@@ -954,7 +955,10 @@ class TrainingTask:
         logging.info("Generating training predictions & SHAP values")
         self.make_predictions(
             df_modeling=df_modeling,
-            course_level_labels=course_level_labels_for_run(current_run_path),
+            course_level_labels=course_level_labels_for_run(
+                current_run_path,
+                pattern=course_level_pattern_for_config(self.cfg),
+            ),
         )
 
         logging.info("Validate training tables were created for FE")

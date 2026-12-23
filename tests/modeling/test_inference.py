@@ -6,7 +6,13 @@ from edvise.dataio.read import read_features_table
 from edvise.feature_generation.assemble_student_terms import (
     course_level_labels_for_run,
 )
+from edvise.feature_generation.constants import DEFAULT_COURSE_LEVEL_PATTERN
 from edvise.feature_generation.course import course_level_labels
+
+# PDP config templates. The default pattern matches only 3-digit numbers.
+_TEMPLATE_COURSE_LEVEL_PATTERN = (
+    r"^(?:[A-Z_-]+)?(?P<course_level>\d)\d{2}(?:-?[A-Z\d]+)?$"
+)
 from edvise.modeling.inference import (
     MAX_STUDENTS_FEATURES_WITH_MOST_IMPACT,
     _as_excel_csv_text,
@@ -476,7 +482,8 @@ def test_get_mapped_feature_name_with_metadata(feature_col, features_table, exp_
 def test_apply_course_level_labels_follows_the_feature_key_and_course_id():
     table = read_features_table("shared/assets/features_table.toml")
     labels = course_level_labels(
-        pd.Series(["2100", "2200", "5100", "ENG5300A", "101", "3100", "410"])
+        pd.Series(["2100", "2200", "5100", "ENG5300A", "101", "3100", "410"]),
+        _TEMPLATE_COURSE_LEVEL_PATTERN,
     )
     assert labels[2] == "2000"
     assert labels[5] == "5000"
@@ -543,7 +550,9 @@ def test_apply_course_level_labels_stays_inside_the_feature_key():
             "long_desc": "200 level",
         },
     }
-    labels = course_level_labels(pd.Series(["2100", "5100"]))
+    labels = course_level_labels(
+        pd.Series(["2100", "5100"]), _TEMPLATE_COURSE_LEVEL_PATTERN
+    )
     widened = apply_course_level_labels(table, labels)
     assert widened is not None
     assert (
@@ -562,7 +571,10 @@ def test_apply_course_level_labels_stays_inside_the_feature_key():
 
 def test_apply_course_level_labels_keeps_every_width_in_one_feature():
     table = read_features_table("shared/assets/features_table.toml")
-    labels = course_level_labels(pd.Series(["500", "501", "5100", "0100", "101"]))
+    labels = course_level_labels(
+        pd.Series(["500", "501", "5100", "0100", "101"]),
+        _TEMPLATE_COURSE_LEVEL_PATTERN,
+    )
     assert labels[5] == "500 or 5000"
     assert labels[0] == "0000"
     widened = apply_course_level_labels(table, labels)
@@ -586,7 +598,9 @@ def test_apply_course_level_labels_fills_only_the_levels_named_by_the_key():
             "long_desc": "000 or 100 level",
         }
     }
-    labels = course_level_labels(pd.Series(["0100", "1100", "2100"]))
+    labels = course_level_labels(
+        pd.Series(["0100", "1100", "2100"]), _TEMPLATE_COURSE_LEVEL_PATTERN
+    )
     widened = apply_course_level_labels(table, labels)
     assert widened is not None
     assert (
@@ -643,32 +657,52 @@ def test_apply_course_level_labels_leaves_table_when_there_are_no_course_ids():
 
 
 @pytest.mark.parametrize(
-    ["numbers", "exp"],
+    ["numbers", "pattern", "exp"],
     [
-        (["101", "210", "ENG301A"], {1: "100", 2: "200", 3: "300"}),
-        (["1200", "ENG 2001", "MATH1100"], {1: "1000", 2: "2000"}),
+        (["101", "210", "ENG301A"], DEFAULT_COURSE_LEVEL_PATTERN, {1: "100", 2: "200"}),
+        (["510", "5100"], DEFAULT_COURSE_LEVEL_PATTERN, {5: "500"}),
+        (["510", "5100"], _TEMPLATE_COURSE_LEVEL_PATTERN, {5: "500 or 5000"}),
+        (
+            ["1200", "ENG2001", "MATH1100"],
+            _TEMPLATE_COURSE_LEVEL_PATTERN,
+            {1: "1000", 2: "2000"},
+        ),
         (
             ["210", "220", "5100", "ENG5300A", "MATH 5001"],
+            _TEMPLATE_COURSE_LEVEL_PATTERN,
             {2: "200", 5: "5000"},
         ),
-        (["500", "5000"], {5: "500 or 5000"}),
-        (["500", "501", "5000"], {5: "500 or 5000"}),
-        (["098", "0100", "0120"], {0: "000 or 0000"}),
-        (["12", "9", "101"], {1: "100"}),
-        ([None, "", "not-a-course"], {}),
-        (["2001-01", "210", "4100", "4200"], {2: "200 or 2000", 4: "4000"}),
-        (["ENG 51000A"], {5: "50000"}),
-        (["5100", "5100", "5100", "510"], {5: "500 or 5000"}),
-        (["500", "5000", "50000"], {5: "500 or 5000 or 50000"}),
-        ([5100, 2200, 101], {1: "100", 2: "2000", 5: "5000"}),
+        (["500", "5000"], _TEMPLATE_COURSE_LEVEL_PATTERN, {5: "500 or 5000"}),
+        (["098", "0100", "0120"], _TEMPLATE_COURSE_LEVEL_PATTERN, {0: "000 or 0000"}),
+        (["12", "9", "101"], DEFAULT_COURSE_LEVEL_PATTERN, {1: "100"}),
+        ([None, "", "not-a-course"], DEFAULT_COURSE_LEVEL_PATTERN, {}),
         (
-            [" 5100 ", "ENG  2001", "6000", "901"],
-            {2: "2000", 5: "5000", 6: "6000", 9: "900"},
+            ["2001", "210", "4100", "4200"],
+            _TEMPLATE_COURSE_LEVEL_PATTERN,
+            {2: "200 or 2000", 4: "4000"},
+        ),
+        (["2001-01", "210"], _TEMPLATE_COURSE_LEVEL_PATTERN, {2: "200"}),
+        (["ENG51000A"], _TEMPLATE_COURSE_LEVEL_PATTERN, {5: "50000"}),
+        (["5100", "5100", "5100", "510"], DEFAULT_COURSE_LEVEL_PATTERN, {5: "500"}),
+        (
+            ["500", "5000", "50000"],
+            _TEMPLATE_COURSE_LEVEL_PATTERN,
+            {5: "500 or 5000 or 50000"},
+        ),
+        (
+            [5100, 2200, 101],
+            _TEMPLATE_COURSE_LEVEL_PATTERN,
+            {1: "100", 2: "2000", 5: "5000"},
+        ),
+        (
+            [" 5100 ", "ENG 2001", "6000", "901"],
+            _TEMPLATE_COURSE_LEVEL_PATTERN,
+            {5: "5000", 6: "6000", 9: "900"},
         ),
     ],
 )
-def test_course_level_labels(numbers, exp):
-    assert course_level_labels(pd.Series(numbers, dtype="object")) == exp
+def test_course_level_labels(numbers, pattern, exp):
+    assert course_level_labels(pd.Series(numbers, dtype="object"), pattern) == exp
 
 
 def test_course_level_labels_for_run(tmp_path):
@@ -680,11 +714,17 @@ def test_course_level_labels_for_run(tmp_path):
     pd.DataFrame(
         {"course_number": ["210", "220", "5100", "ENG5300", "101"]}
     ).to_parquet(tmp_path / "df_course_standardized.parquet")
-    assert course_level_labels_for_run(tmp_path) == {1: "100", 2: "200", 5: "5000"}
+    assert course_level_labels_for_run(tmp_path) == {1: "100", 2: "200"}
+    assert course_level_labels_for_run(
+        tmp_path, pattern=_TEMPLATE_COURSE_LEVEL_PATTERN
+    ) == {1: "100", 2: "200", 5: "5000"}
     pd.DataFrame({"course_number": ["5100", "5100", "510", "5100"]}).to_parquet(
         tmp_path / "df_course_standardized.parquet"
     )
-    assert course_level_labels_for_run(tmp_path) == {5: "500 or 5000"}
+    assert course_level_labels_for_run(tmp_path) == {5: "500"}
+    assert course_level_labels_for_run(
+        tmp_path, pattern=_TEMPLATE_COURSE_LEVEL_PATTERN
+    ) == {5: "500 or 5000"}
 
 
 @pytest.fixture

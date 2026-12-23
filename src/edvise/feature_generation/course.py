@@ -134,25 +134,46 @@ def course_completed(df: pd.DataFrame, *, col: str = "grade") -> pd.Series:
     return ~(df[col].astype("string").isin(INCOMPLETE_GRADE_CODES))
 
 
-def course_level_labels(numbers: pd.Series) -> dict[int, str]:
-    """First digit of each course ID, padded to that ID's length.
+def course_level_pattern_for_config(cfg: object) -> str:
+    """``course_level_pattern`` from the run config, or the feature-generation default."""
+    features = getattr(getattr(cfg, "preprocessing", None), "features", None)
+    pattern = getattr(features, "course_level_pattern", None)
+    if isinstance(pattern, str) and pattern:
+        return pattern
+    return constants.DEFAULT_COURSE_LEVEL_PATTERN
 
-    ``ENG5100`` → ``5000``. ``210`` → ``200``. Several lengths stay together
-    (``500 or 5000``).
+
+def course_level_labels(
+    numbers: pd.Series,
+    pattern: str = constants.DEFAULT_COURSE_LEVEL_PATTERN,
+) -> dict[int, str]:
+    """Label each level from the course numbers that pattern assigns to it.
+
+    The level is the pattern's capture, the same digit the feature uses.
+    The label is that digit padded to the course ID's length: ``5100`` → ``5000``,
+    ``210`` → ``200``. Several lengths in one level stay together (``500 or 5000``).
+    A number the pattern does not match is left out.
     """
-    course_ids = numbers.dropna().astype("string").drop_duplicates()
-    course_ids = course_ids.str.extract(r"(\d+)", expand=False).dropna()
-    course_ids = course_ids[course_ids.str.len() >= 3].drop_duplicates()
-    if course_ids.empty:
+    numbers = numbers.dropna().astype("string").str.strip().drop_duplicates()
+    if numbers.empty:
+        return {}
+    level = numbers.str.extract(pattern, expand=False)
+    matched = level.notna()
+    if not matched.any():
+        return {}
+    course_ids = numbers[matched].str.extract(r"(\d+)", expand=False)
+    level = level[matched]
+    ok = course_ids.notna() & course_ids.str.len().ge(3) & level.str.fullmatch(r"\d")
+    if not ok.any():
         return {}
     widths: dict[int, set[int]] = {}
-    for course_id in course_ids:
-        widths.setdefault(int(course_id[0]), set()).add(len(course_id))
+    for digit, course_id in zip(level[ok], course_ids[ok], strict=True):
+        widths.setdefault(int(digit), set()).add(len(course_id))
     return {
-        level: " or ".join(
-            f"{level}{'0' * (width - 1)}" for width in sorted(level_widths)
+        bucket: " or ".join(
+            f"{bucket}{'0' * (width - 1)}" for width in sorted(level_widths)
         )
-        for level, level_widths in sorted(widths.items())
+        for bucket, level_widths in sorted(widths.items())
     }
 
 

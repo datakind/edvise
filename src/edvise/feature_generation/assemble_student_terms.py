@@ -35,9 +35,12 @@ _STANDARDIZED_COURSE_NAME = "df_course_standardized.parquet"
 
 
 def course_level_labels_for_run(
-    run_path: str, *, column: str = "course_number"
+    run_path: str,
+    *,
+    column: str = "course_number",
+    pattern: str = feature_generation.constants.DEFAULT_COURSE_LEVEL_PATTERN,
 ) -> dict[int, str]:
-    """Labels for this run, from the distinct course numbers in its course file."""
+    """Labels for this run, from course numbers that match its level pattern."""
     path = local_fs_path(os.path.join(run_path, _STANDARDIZED_COURSE_NAME))
     if not os.path.isfile(path):
         LOGGER.info("No %s; course-level labels stay as written", path)
@@ -52,7 +55,7 @@ def course_level_labels_for_run(
             path,
         )
         return {}
-    labels = course_level_labels(numbers)
+    labels = course_level_labels(numbers, pattern)
     LOGGER.info("Course-level labels from course IDs: %s", labels)
     return labels
 
