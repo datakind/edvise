@@ -408,6 +408,15 @@ class FeatureSelectionConfig(pyd.BaseModel):
         ),
     )
     collinear_threshold: t.Optional[float] = 10.0
+    program_one_hot_min_support: float = pyd.Field(
+        default=0.02,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Min share of training rows where a program-of-study one-hot column "
+            "is True for it to be kept. Missing-program flags are always kept."
+        ),
+    )
 
     @pyd.field_validator("incomplete_threshold", mode="after")
     @classmethod

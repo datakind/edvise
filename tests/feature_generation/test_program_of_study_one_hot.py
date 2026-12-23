@@ -3,6 +3,8 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
+from edvise.configs.es import FeatureSelectionConfig as ESFeatureSelectionConfig
+from edvise.configs.pdp import FeatureSelectionConfig as PDPFeatureSelectionConfig
 from edvise.dataio.read import read_features_table
 from edvise.feature_generation.cip_columns import (
     canonical_cip_code,
@@ -11,17 +13,37 @@ from edvise.feature_generation.cip_columns import (
     one_hot_encode_program_of_study_columns,
 )
 from edvise.feature_generation.shared import extract_short_cip_code
-from edvise.model_prep.cleanup_features import PDPCleanup
-from edvise.modeling.feature_selection import select_features
+from edvise.model_prep.cleanup_features import (
+    PDPCleanup,
+    redundant_term_1_program_one_hot_cols,
+)
+from edvise.modeling.feature_selection import (
+    MIN_PROGRAM_ONE_HOT_SUPPORT,
+    select_features,
+)
 from edvise.modeling.h2o_ml.imputation import SklearnImputerWrapper
 from edvise.modeling.inference import (
     _get_mapped_feature_name,
     is_feature_defined_in_table,
 )
+from edvise.scripts.model_prep import ModelPrepTask
 from edvise.scripts.predictions_h2o import (
     _backfill_missing_program_one_hot_cols,
     align_features,
 )
+
+
+def _encoded_program_support_df() -> pd.DataFrame:
+    programs = ["13.1202"] * 91 + ["52.0301"] * 8 + ["26.0101"] * 1
+    df = pd.DataFrame(
+        {
+            "student_id": [f"s{i}" for i in range(len(programs))],
+            "term_program_of_study": programs,
+        }
+    )
+    return one_hot_encode_program_of_study_columns(df).drop(
+        columns=["term_program_of_study"]
+    )
 
 
 class TestNormalizeProgramOfStudyValue:
@@ -181,18 +203,8 @@ class TestOneHotEncodeProgramOfStudyColumns:
         assert "term_program_of_study_is_99_9999" not in selected.columns
 
     def test_programs_below_two_percent_support_are_dropped(self) -> None:
-        programs = ["13.1202"] * 91 + ["52.0301"] * 8 + ["26.0101"] * 1
-        df = pd.DataFrame(
-            {
-                "student_id": [f"s{i}" for i in range(len(programs))],
-                "term_program_of_study": programs,
-            }
-        )
-        encoded = one_hot_encode_program_of_study_columns(df).drop(
-            columns=["term_program_of_study"]
-        )
         selected = select_features(
-            encoded,
+            _encoded_program_support_df(),
             non_feature_cols=["student_id"],
             collinear_threshold=None,
         )
@@ -200,6 +212,132 @@ class TestOneHotEncodeProgramOfStudyColumns:
         assert "term_program_of_study_is_13_1202" in selected.columns
         assert "term_program_of_study_is_52_0301" in selected.columns
         assert "term_program_of_study_is_26_0101" not in selected.columns
+
+
+class TestProgramOneHotSupportConfig:
+    @pytest.mark.parametrize(
+        "config_cls", [PDPFeatureSelectionConfig, ESFeatureSelectionConfig]
+    )
+    def test_default_matches_feature_selection_constant(self, config_cls) -> None:
+        assert config_cls().program_one_hot_min_support == MIN_PROGRAM_ONE_HOT_SUPPORT
+
+    @pytest.mark.parametrize(
+        "config_cls", [PDPFeatureSelectionConfig, ESFeatureSelectionConfig]
+    )
+    @pytest.mark.parametrize("value", [-0.01, 1.5])
+    def test_rejects_out_of_range(self, config_cls, value: float) -> None:
+        with pytest.raises(ValueError):
+            config_cls(program_one_hot_min_support=value)
+
+    @pytest.mark.parametrize(
+        "config_cls", [PDPFeatureSelectionConfig, ESFeatureSelectionConfig]
+    )
+    def test_config_override_flows_into_select_features(self, config_cls) -> None:
+        fs_cfg = config_cls(collinear_threshold=None, program_one_hot_min_support=0.1)
+        selected = select_features(
+            _encoded_program_support_df(),
+            non_feature_cols=["student_id"],
+            **fs_cfg.model_dump(),
+        )
+
+        assert "term_program_of_study_is_13_1202" in selected.columns
+        assert "term_program_of_study_is_52_0301" not in selected.columns
+
+
+class TestRedundantTerm1ProgramOneHotCols:
+    def test_drops_term_1_when_year_1_has_program_columns(self) -> None:
+        cols = [
+            "program_of_study_term_1_is_49_0102",
+            "program_of_study_term_1_is_missing",
+            "program_of_study_year_1_is_49_0102",
+            "program_of_study_year_1_is_missing",
+            "term_program_of_study_is_49_0102",
+        ]
+        assert redundant_term_1_program_one_hot_cols(cols) == [
+            "program_of_study_term_1_is_49_0102",
+            "program_of_study_term_1_is_missing",
+        ]
+
+    def test_keeps_term_1_when_year_1_has_only_missing_flag(self) -> None:
+        cols = [
+            "program_of_study_term_1_is_49_0102",
+            "program_of_study_term_1_is_missing",
+            "program_of_study_year_1_is_missing",
+        ]
+        assert redundant_term_1_program_one_hot_cols(cols) == []
+
+    def test_keeps_term_1_without_year_1_columns(self) -> None:
+        cols = [
+            "program_of_study_term_1_is_49_0102",
+            "program_of_study_term_1_is_missing",
+        ]
+        assert redundant_term_1_program_one_hot_cols(cols) == []
+
+    def test_model_prep_cleanup_drops_term_1_and_raw_program_columns(self) -> None:
+        task = ModelPrepTask.__new__(ModelPrepTask)
+        task.cleaner = PDPCleanup()
+        task.cfg = SimpleNamespace(
+            preprocessing=SimpleNamespace(
+                checkpoint=SimpleNamespace(
+                    type_="first_at_num_credits_earned", n=None
+                )
+            )
+        )
+        df = pd.DataFrame(
+            {
+                "student_id": ["s1"],
+                "year_of_enrollment_at_cohort_inst": [1],
+                "cumnum_terms_enrolled": [2],
+                "program_of_study_term_1": ["49.0102"],
+                "program_of_study_term_1_is_49_0102": pd.Series(
+                    [True], dtype="boolean"
+                ),
+                "program_of_study_term_1_is_missing": pd.Series(
+                    [False], dtype="boolean"
+                ),
+                "program_of_study_year_1": ["49.0102"],
+                "program_of_study_year_1_is_49_0102": pd.Series(
+                    [True], dtype="boolean"
+                ),
+                "program_of_study_year_1_is_missing": pd.Series(
+                    [False], dtype="boolean"
+                ),
+            }
+        )
+        cleaned = task.cleanup_features(df)
+
+        assert [c for c in cleaned.columns if "program_of_study" in c] == [
+            "program_of_study_year_1_is_49_0102",
+            "program_of_study_year_1_is_missing",
+        ]
+
+    def test_model_prep_cleanup_keeps_term_1_at_nth_1(self) -> None:
+        task = ModelPrepTask.__new__(ModelPrepTask)
+        task.cleaner = PDPCleanup()
+        task.cfg = SimpleNamespace(
+            preprocessing=SimpleNamespace(
+                checkpoint=SimpleNamespace(type_="nth", n=1)
+            )
+        )
+        df = pd.DataFrame(
+            {
+                "student_id": ["s1"],
+                "year_of_enrollment_at_cohort_inst": [1],
+                "cumnum_terms_enrolled": [2],
+                "program_of_study_term_1": ["49.0102"],
+                "program_of_study_term_1_is_49_0102": pd.Series(
+                    [True], dtype="boolean"
+                ),
+                "program_of_study_year_1": ["49.0102"],
+                "program_of_study_year_1_is_49_0102": pd.Series(
+                    [True], dtype="boolean"
+                ),
+            }
+        )
+        cleaned = task.cleanup_features(df)
+
+        assert "program_of_study_term_1_is_49_0102" in cleaned.columns
+        assert "program_of_study_year_1_is_49_0102" not in cleaned.columns
 
 
 class TestCleanupAndInferenceAlignment:

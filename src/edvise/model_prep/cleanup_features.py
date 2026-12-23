@@ -14,7 +14,10 @@ import typing as t
 
 import pandas as pd
 
-from edvise.feature_generation.cip_columns import program_of_study_one_hot_cols
+from edvise.feature_generation.cip_columns import (
+    program_of_study_one_hot_cols,
+    program_of_study_value_one_hot_cols,
+)
 from edvise.utils.drop_columns_safely import drop_columns_safely
 
 LOGGER = logging.getLogger(__name__)
@@ -42,6 +45,16 @@ def extra_snapshot_drop_cols(cfg: object | None = None) -> list[str]:
     ):
         return ["program_of_study_year_1"]
     return []
+
+
+def redundant_term_1_program_one_hot_cols(columns: t.Iterable[str]) -> list[str]:
+    """Term-1 program one-hots, when year-1 program one-hots already cover entry program."""
+    cols = list(columns)
+    if not program_of_study_value_one_hot_cols(
+        cols, sources=("program_of_study_year_1",)
+    ):
+        return []
+    return program_of_study_one_hot_cols(cols, sources=("program_of_study_term_1",))
 
 
 class BaseCleanup:

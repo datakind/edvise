@@ -28,10 +28,12 @@ def select_features(
     incomplete_threshold: float = MAX_INCOMPLETE_THRESHOLD,
     low_variance_threshold: float = 0.0,
     collinear_threshold: t.Optional[float] = 10.0,
+    program_one_hot_min_support: float = MIN_PROGRAM_ONE_HOT_SUPPORT,
 ) -> pd.DataFrame:
     """
-    Select features by dropping incomplete features, near-constant features,
-    identical features, and variables with high correlations to others.
+    Select features by dropping incomplete features, sparse program one-hot
+    features, near-constant features, identical features, and variables with
+    high correlations to others.
 
     Args:
         df: dataframe of features to select
@@ -44,6 +46,9 @@ def select_features(
             still load. A non-zero value logs a warning and does not change selection.
         collinear_threshold: Threshold for determining collinear features;
             if null, skip this selection step.
+        program_one_hot_min_support: Min share of rows where a program-of-study
+            one-hot column is True for it to be kept. Missing-program flags are
+            always kept.
 
     Returns:
         df with non_features_cols, force_include_cols, and any other columns selected
@@ -70,7 +75,10 @@ def select_features(
     screened = (
         df.drop(columns=non_feature_cols + force_include_cols)
         .pipe(drop_incomplete_features, threshold=incomplete_threshold)
-        .pipe(drop_sparse_program_one_hot_features)
+        .pipe(
+            drop_sparse_program_one_hot_features,
+            min_support=program_one_hot_min_support,
+        )
         .pipe(drop_low_variance_features)
     )
     keep = set(screened.columns)
@@ -138,13 +146,14 @@ def drop_sparse_program_one_hot_features(
     min_support: float = MIN_PROGRAM_ONE_HOT_SUPPORT,
 ) -> pd.DataFrame:
     """Drop program-of-study one-hot columns whose True share is below ``min_support``."""
-    from edvise.feature_generation.cip_columns import program_of_study_one_hot_cols
+    from edvise.feature_generation.cip_columns import (
+        program_of_study_value_one_hot_cols,
+    )
 
     drop_columns = [
         col
-        for col in program_of_study_one_hot_cols(df.columns)
-        if not col.endswith("_is_missing")
-        and float(df[col].fillna(False).astype(bool).mean()) < min_support
+        for col in program_of_study_value_one_hot_cols(df.columns)
+        if float(df[col].fillna(False).astype(bool).mean()) < min_support
     ]
     return _drop_logged(
         df,

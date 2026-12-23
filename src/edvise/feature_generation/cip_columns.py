@@ -215,6 +215,20 @@ def program_of_study_one_hot_cols(
     return [col for col in columns if col.startswith(prefixes)]
 
 
+def program_of_study_value_one_hot_cols(
+    columns: Iterable[str],
+    *,
+    sources: Sequence[str] = PROGRAM_OF_STUDY_ONE_HOT_SOURCE_COLS,
+) -> list[str]:
+    """Like :func:`program_of_study_one_hot_cols`, without ``<col>_is_missing`` flags."""
+    missing_flags = {f"{s}_is_missing" for s in sources}
+    return [
+        col
+        for col in program_of_study_one_hot_cols(columns, sources=sources)
+        if col not in missing_flags
+    ]
+
+
 def one_hot_encode_program_of_study_columns(
     df: pd.DataFrame,
     *,

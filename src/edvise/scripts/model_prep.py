@@ -150,7 +150,12 @@ class ModelPrepTask:
             for col in PROGRAM_OF_STUDY_ONE_HOT_SOURCE_COLS
             if program_of_study_one_hot_cols(df.columns, sources=(col,))
         ]
-        return drop_columns_safely(df, cols_to_drop=raw_program_drops)
+        term_1_one_hot_drops = cleanup.redundant_term_1_program_one_hot_cols(
+            df.columns
+        )
+        return drop_columns_safely(
+            df, cols_to_drop=raw_program_drops + term_1_one_hot_drops
+        )
 
     def apply_dataset_splits(self, df: pd.DataFrame) -> pd.DataFrame:
         preprocessing_cfg = self.cfg.preprocessing
