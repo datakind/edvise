@@ -16,6 +16,57 @@ DEFAULT_DISPLAY_DECIMALS = 2
 DEFAULT_INDICATOR_COLUMN_LABEL = "Indicator"
 SUPPORT_SCORE_COL = "Support Score"
 MAX_STUDENTS_FEATURES_WITH_MOST_IMPACT = 4000
+# Course-level copy is written as 3-digit labels ("200 level"). The feature key
+# names the level (``course_level_5``); the course ID supplies the exact width.
+_COURSE_LEVEL_TOKEN = re.compile(r"\b([0-9])00\b")
+_FEATURE_KEY_LEVELS = re.compile(r"course_level_(\d(?:_\d)*)", re.IGNORECASE)
+
+
+def apply_course_level_labels(
+    features_table: dict[str, dict[str, str]] | None,
+    course_level_labels: dict[int, str] | None = None,
+) -> dict[str, dict[str, str]] | None:
+    """Fill each course-level feature from the course IDs in its bucket.
+
+    ``course_level_5`` with ``5100`` reads ``5000``. ``course_level_2`` with
+    ``210`` stays ``200``. A key with no digit, such as an average, fills each
+    level token its text mentions.
+    """
+    if features_table is None or not course_level_labels:
+        return features_table
+    # Skip a level whose course IDs already match the 3-digit text.
+    written = {
+        int(level): text
+        for level, text in course_level_labels.items()
+        if text != f"{int(level)}00"
+    }
+    if not written:
+        return features_table
+
+    def _fill(text: str, levels: set[int] | None) -> str:
+        def _replace(match: re.Match[str]) -> str:
+            digit = int(match.group(1))
+            if levels is not None and digit not in levels:
+                return match.group(0)
+            return written.get(digit, match.group(0))
+
+        return _COURSE_LEVEL_TOKEN.sub(_replace, text)
+
+    relabeled: dict[str, dict[str, str]] = {}
+    for key, entry in features_table.items():
+        if "course_level" not in key.lower() or not isinstance(entry, dict):
+            relabeled[key] = entry
+            continue
+        named = _FEATURE_KEY_LEVELS.search(key)
+        levels = {int(part) for part in named.group(1).split("_")} if named else None
+        if levels is not None and levels.isdisjoint(written):
+            relabeled[key] = entry
+            continue
+        relabeled[key] = {
+            field: _fill(value, levels) if isinstance(value, str) else value
+            for field, value in entry.items()
+        }
+    return relabeled
 
 
 def _format_display_number(
@@ -621,6 +672,19 @@ def support_score_distribution_table(
         raise  # <-- temporarily raise instead of returning None
 
 
+def _labeled_features_table(
+    features_table_path: str,
+    course_level_labels: dict[int, str] | None,
+    features_table: dict[str, dict[str, str]] | None,
+) -> dict[str, dict[str, str]] | None:
+    if features_table is not None:
+        return features_table
+    return apply_course_level_labels(
+        dataio.read.read_features_table(features_table_path),
+        course_level_labels,
+    )
+
+
 def top_n_features(
     grouped_features: pd.DataFrame,
     unique_ids: pd.Series,
@@ -628,8 +692,12 @@ def top_n_features(
     features_table_path: str,
     n: int = 10,
     schema_type: str | None = None,
+    course_level_labels: dict[int, str] | None = None,
+    features_table: dict[str, dict[str, str]] | None = None,
 ) -> pd.DataFrame:
-    features_table = dataio.read.read_features_table(features_table_path)
+    features_table = _labeled_features_table(
+        features_table_path, course_level_labels, features_table
+    )
     try:
         top_n_shap_features = top_shap_features(
             features=grouped_features,
@@ -654,8 +722,12 @@ def features_box_whiskers_table(
     shap_values: npt.NDArray[np.float64],
     features_table_path: str,
     schema_type: str | None = None,
+    course_level_labels: dict[int, str] | None = None,
+    features_table: dict[str, dict[str, str]] | None = None,
 ) -> pd.DataFrame:
-    features_table = dataio.read.read_features_table(features_table_path)
+    features_table = _labeled_features_table(
+        features_table_path, course_level_labels, features_table
+    )
     try:
         feature_boxstats = top_feature_boxstats(
             features=features,

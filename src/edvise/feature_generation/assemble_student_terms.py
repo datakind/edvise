@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import typing as t
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from edvise import feature_generation, utils
-from edvise.feature_generation.course import GradeSemantics
 from edvise.dataio.read import read_resolved_parquet
 from edvise.feature_generation.column_names import (
     CohortInputColumns,
@@ -21,12 +23,46 @@ from edvise.feature_generation.column_names import (
     StudentTermAggregateSpec,
     TermFeatureSpec,
 )
+from edvise.feature_generation.course import (
+    GradeSemantics,
+    course_level_labels,
+)
+from edvise.shared.logger import local_fs_path
 from edvise.shared.validation import require, warn_if
+
+LOGGER = logging.getLogger(__name__)
+_STANDARDIZED_COURSE_NAME = "df_course_standardized.parquet"
+
+
+def course_level_labels_for_run(
+    run_path: str,
+    *,
+    column: str = "course_number",
+    pattern: str = feature_generation.constants.DEFAULT_COURSE_LEVEL_PATTERN,
+) -> dict[int, str]:
+    """Labels for this run, from course numbers that match its level pattern."""
+    path = local_fs_path(os.path.join(run_path, _STANDARDIZED_COURSE_NAME))
+    if not os.path.isfile(path):
+        LOGGER.info("No %s; course-level labels stay as written", path)
+        return {}
+    try:
+        values = pq.read_table(path, columns=[column]).column(column).unique()
+        numbers = pd.Series(values.to_pylist())
+    except (OSError, KeyError, ValueError, pa.ArrowInvalid):
+        LOGGER.info(
+            "Could not read %s from %s; course-level labels stay as written",
+            column,
+            path,
+        )
+        return {}
+    labels = course_level_labels(numbers, pattern)
+    LOGGER.info("Course-level labels from course IDs: %s", labels)
+    return labels
 
 
 def read_standardized_silver_pair(run_path: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Read standardized course/cohort parquet inputs from a run folder."""
-    course_path = os.path.join(run_path, "df_course_standardized.parquet")
+    course_path = os.path.join(run_path, _STANDARDIZED_COURSE_NAME)
     cohort_path = os.path.join(run_path, "df_cohort_standardized.parquet")
     return read_resolved_parquet(course_path), read_resolved_parquet(cohort_path)
 
